@@ -1,0 +1,7 @@
+{
+  "name": "cordis-julia-reference-benchmarks",
+  "private": true,
+  "type": "module",
+  "scripts": {"bench": "node --expose-internals run.mjs"},
+  "dependencies": {"tinybench": "6.2.5"}
+}

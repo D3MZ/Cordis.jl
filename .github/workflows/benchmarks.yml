@@ -1,0 +1,92 @@
+name: Feature benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - README.md
+      - benchmark/results/**
+  pull_request:
+    paths-ignore:
+      - README.md
+      - benchmark/results/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmarks:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      JULIA_NUM_THREADS: '1,0'
+      OPENBLAS_NUM_THREADS: '1'
+      NODE_USE_ENV_PROXY: '0'
+      CORDIS_BENCH_SECONDS: '0.15'
+      CORDIS_BENCH_SAMPLES: '30'
+      CORDIS_VALIDATE_ONLY: 'false'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.3
+          cache: npm
+          cache-dependency-path: benchmark/node/package-lock.json
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+        with:
+          version: 1.13.4
+          arch: x64
+      - name: Install benchmark tooling
+        run: |
+          mkdir -p benchmark/results
+          npm ci --prefix benchmark/node
+          julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
+      - name: Build pinned Cordis reference
+        run: node benchmark/prepare-reference.mjs 2>&1 | tee benchmark/results/reference.log
+      - name: Measure Julia features
+        id: julia
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl 2>&1 | tee benchmark/results/julia.log
+      - name: Measure Cordis features
+        id: cordis
+        if: always()
+        continue-on-error: true
+        run: node --expose-internals --unhandled-rejections=strict benchmark/node/run.mjs 2>&1 | tee benchmark/results/node.log
+      - name: Measure optional native kernels
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/kernels.jl 2>&1 | tee benchmark/results/kernels.log
+      - name: Compare observations and publishable measurements
+        id: report
+        if: always()
+        run: node benchmark/report.mjs
+      - name: Update current main benchmark report
+        if: >-
+          always() &&
+          (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+          github.ref == 'refs/heads/main' &&
+          !cancelled()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node benchmark/publish-results.mjs
+      - name: Preserve measurements and diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: benchmark-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            benchmark/results/
+            README.md
+          if-no-files-found: warn
+          retention-days: 30
