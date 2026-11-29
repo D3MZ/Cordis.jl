@@ -104,7 +104,7 @@ function ownershipfindings(observations, expected)
         [(; cli..., id="command-owner-" * label, definition="alias!", root="cli", fields=["aliases"], operation, owner_feature="CLI on public registration path",
             classification="declared-any-boundary", evidence=["registercommand!(cli::CLI, ...) stores cli in command.owner; alias! reads that owner.",
                 "The witness observes alias registration and cleanup preserving the original command; CommandSpec.owner remains declared Any."],
-            limitations=["The general static receiver remains unresolved because the default CommandSpec constructor accepts arbitrary owner values."])
+            limitations=["The default CommandSpec constructor still accepts arbitrary owner values; alias! asserts CLI at the use boundary."])
             for (label, operation) in (("assignment", "="), ("cleanup", "delete!"))]...,
         [(; yaml..., id="yaml-resolver-" * label, operation) for (label, operation) in (("filter", "filter!"), ("assignment", "="))]...,
         [(; websocket..., id="websocket-" * field, definition, fields=[field], operation="=")

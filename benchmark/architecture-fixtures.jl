@@ -78,6 +78,10 @@ function verifyownership()
         override = only(fixtureownership(declaration * "; function probe(); box = LocalBox(0, [], nothing, nothing); box.count = 1; end"))
         @assert override.status == "unresolved"
     end
+    asserted = only(fixtureownership("function probe(box::LocalBox); alias = box.owner::ForeignBox; alias.count = 1; end"))
+    @assert asserted.status == "foreign" && asserted.owner == "Events" && asserted.resolution == "type-assertion"
+    nested = only(fixtureownership("function probe(box::LocalBox); (box.owner::ForeignBox).count = 1; end"))
+    @assert nested.status == "foreign" && nested.owner == "Events"
     callback = only(fixtureownership("function probe(box::LocalBox); alias = box; callback = () -> (alias.count = 1); end"))
     @assert callback.status == "owned"
     shadowed = only(fixtureownership("function probe(box::LocalBox); callback = (box::ForeignBox) -> (box.count = 1); end"))
