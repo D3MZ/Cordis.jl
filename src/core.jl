@@ -571,7 +571,7 @@ dependencyindex!(context::Context) = attachment!(DependencyIndex,context,depende
 indexfiber!(fiber::Fiber) = foreach(name -> push!(get!(Vector{Fiber},dependencyindex!(fiber.ctx),name),fiber),keys(fiber.inject))
 unindexname!(index,name,::Nothing,fiber) = nothing
 function unindexname!(index,name,consumers::Vector{Fiber},fiber)
-    filter!(!==(fiber),consumers)
+    filter!(other -> other !== fiber,consumers)
     isempty(consumers) && delete!(index,name)
     nothing
 end
