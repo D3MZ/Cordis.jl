@@ -5,7 +5,7 @@
   "components_repository": "https://github.com/D3MZ/Components.jl.git",
   "components_commit": "a5b243134bb0176bcbb7ebd37eab3226c491db9e",
   "maximum_components_relative_time": 1.2,
-  "baseline_description": "Immediate published baseline before symbolic service maps and inverse dependency indexing; source revision 865830b029b43385294c64a5be30432df267c729. The earlier cumulative comparison remains in report commit 3f9daa0e6016c8387c5a04e2f3a2eba0721aea7c.",
+  "baseline_description": "Immediate published baseline before inverse dependency indexing; source revision 865830b029b43385294c64a5be30432df267c729. The earlier cumulative comparison remains in report commit 3f9daa0e6016c8387c5a04e2f3a2eba0721aea7c.",
   "components_source_sha256": "627e306448549ca1875d56569dfa4e76cefdb714cf429df70ab0a81f2506d13f",
   "optimization_gate": {
     "branch": "perf/symbolic-dependencies",

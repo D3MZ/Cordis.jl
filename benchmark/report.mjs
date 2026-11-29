@@ -116,7 +116,7 @@ const architectureComparison = compareArchitecture(architecture, julia, configur
 const isolationComparison = compareIsolation(isolation, julia);
 const optimizationComparison = compareOptimization(optimizationBefore, optimizationAfter, previous, julia, refactorComparison, componentsComparison, configuration ?? {optimization_gate: {}});
 globalErrors.push(...optimizationComparison.errors.map(error => 'Optimization: ' + error));
-if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_HEAD_REF === configuration?.optimization_gate?.branch && optimizationComparison.target_status !== 'met') globalErrors.push('Symbolic-dependency performance merge gate not met');
+if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_HEAD_REF === configuration?.optimization_gate?.branch && optimizationComparison.target_status !== 'met') globalErrors.push('Dependency-index performance merge gate not met');
 for (const [name, comparison] of [['Refactor', refactorComparison], ['Components', componentsComparison], ['Architecture', architectureComparison], ['Ownership', isolationComparison]]) {
   globalErrors.push(...comparison.errors.map(error => name + ': ' + error));
 }

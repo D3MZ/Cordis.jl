@@ -25,53 +25,27 @@ Realm(label="") = Realm(Threads.atomic_add!(_realm_counter,UInt64(1))+UInt64(1),
 @inline invokecallback(callback,args...;kwargs...) = Base.tls_world_age() == Base.get_world_counter() ? callback(args...;kwargs...) : Base.invokelatest(callback,args...;kwargs...)
 const _entry = invokecallback
 
-# Service names are atoms. A map preserves the String-facing indexing interface
-# without allocating a String for native Symbol access.
-servicekey(name::Symbol) = name
-servicekey(name::AbstractString) = Symbol(name)
-servicekey(name) = Symbol(string(name))
-
-struct ServiceMap{T} <: AbstractDict{Symbol,T}
-    data::Dict{Symbol,T}
-end
-ServiceMap{T}() where T = ServiceMap(Dict{Symbol,T}())
-Base.length(map::ServiceMap) = length(map.data)
-Base.isempty(map::ServiceMap) = isempty(map.data)
-Base.iterate(map::ServiceMap,state...) = iterate(map.data,state...)
-Base.keys(map::ServiceMap) = keys(map.data)
-Base.values(map::ServiceMap) = values(map.data)
-Base.copy(map::ServiceMap) = ServiceMap(copy(map.data))
-Base.empty!(map::ServiceMap) = (empty!(map.data); map)
-Base.haskey(map::ServiceMap,name) = haskey(map.data,servicekey(name))
-Base.getindex(map::ServiceMap,name) = map.data[servicekey(name)]
-Base.setindex!(map::ServiceMap,value,name) = (map.data[servicekey(name)] = value; map)
-Base.delete!(map::ServiceMap,name) = (delete!(map.data,servicekey(name)); map)
-Base.get(map::ServiceMap,name,default) = get(map.data,servicekey(name),default)
-Base.get(default::Union{Function,Type},map::ServiceMap,name) = get(default,map.data,servicekey(name))
-Base.get!(map::ServiceMap,name,default) = get!(map.data,servicekey(name),default)
-Base.get!(default::Union{Function,Type},map::ServiceMap,name) = get!(default,map.data,servicekey(name))
-
-mutable struct Implementation{F}
+mutable struct Implementation
     component::Any
-    fibers::Vector{F}
+    fibers::Vector{Any}
 end
 mutable struct Runtime
     counter::UInt64
     bindingcounter::UInt64
     bindings::Dict{Any,Any}
-    properties::ServiceMap{Any}
+    properties::Dict{String,Any}
     implementations::IdDict{Any,Implementation}
     aliases::IdDict{Any,Any}
     attachments::IdDict{Any,Any}
 end
-Runtime() = Runtime(0,0,Dict{Any,Any}(),ServiceMap{Any}(),IdDict{Any,Implementation}(),IdDict{Any,Any}(),IdDict{Any,Any}())
+Runtime() = Runtime(0,0,Dict{Any,Any}(),Dict{String,Any}(),IdDict{Any,Implementation}(),IdDict{Any,Any}(),IdDict{Any,Any}())
 
 mutable struct Context
     runtime::Runtime
     parent::Union{Nothing,Context}
     fiber::Any
-    realms::ServiceMap{Any}
-    interceptions::ServiceMap{Any}
+    realms::Dict{String,Any}
+    interceptions::Dict{String,Any}
     metadata::Dict{Symbol,Any}
     definition::Union{Nothing,Context}
 end
@@ -79,31 +53,15 @@ end
 struct Component{F,C}
     callback::F
     name::String
-    inject::ServiceMap{Any}
+    inject::Dict{String,Any}
     configure::C
 end
 requirements(names::Union{Tuple,AbstractVector,AbstractSet}) = Dict{String,Any}(string(name) => nothing for name in names)
 requirements(values::Union{AbstractDict,NamedTuple}) = Dict{String,Any}(string(name) => value for (name,value) in pairs(values))
 requirements(::Nothing) = Dict{String,Any}()
-# The Loader's persistent entry data retains its existing String-keyed schema.
-# Component declarations normalize the semantic key exactly once.
-_requirements(names::Union{Tuple,AbstractVector,AbstractSet}) = ServiceMap(Dict{Symbol,Any}(servicekey(name) => nothing for name in names))
-_requirements(values::Union{AbstractDict,NamedTuple}) = ServiceMap(Dict{Symbol,Any}(servicekey(name) => value for (name,value) in pairs(values)))
-_requirements(::Nothing) = ServiceMap{Any}()
+const _requirements = requirements
 Component(callback;name=string(nameof(typeof(callback))),inject=nothing,config=identity,configure=config) = Component(callback,string(name),_requirements(inject),configure)
 Component(component::Component;kwargs...) = isempty(kwargs) ? component : Component(component.callback;name=get(kwargs,:name,component.name),inject=get(kwargs,:inject,component.inject),configure=get(kwargs,:configure,get(kwargs,:config,component.configure)))
-
-mutable struct Binding
-    uid::UInt64
-    name::Symbol
-    ctx::Context
-    value::Any
-    check::Any
-    realm::Any
-    dependents::IdDict{Any,Nothing}
-    drained::Base.Event
-    withdrawn::Bool
-end
 
 mutable struct Fiber
     uid::Union{Nothing,UInt64}
@@ -112,14 +70,14 @@ mutable struct Fiber
     component::Any
     runtime::Union{Nothing,Implementation}
     config::Any
-    inject::ServiceMap{Any}
+    inject::Dict{String,Any}
     state::Symbol
     revision::UInt64
     target::Any
     epoch::Any
-    candidate::ServiceMap{Binding}
-    committed::Union{Nothing,ServiceMap{Binding}}
-    provisions::Vector{Binding}
+    candidate::Dict{String,Any}
+    committed::Union{Nothing,Dict{String,Any}}
+    provisions::Vector{Any}
     effects::Vector{Any}
     task::Union{Nothing,Task}
     error::Any
@@ -127,6 +85,17 @@ mutable struct Fiber
     onconfig::Any
     ondispose::Any
     transform::Any
+end
+mutable struct Binding
+    uid::UInt64
+    name::String
+    ctx::Context
+    value::Any
+    check::Any
+    realm::Any
+    dependents::IdDict{Any,Nothing}
+    drained::Base.Event
+    withdrawn::Bool
 end
 
 struct CordisError <: Exception
@@ -152,8 +121,8 @@ function Base.showerror(io::IO,error::ValidationError)
 end
 
 function Context()
-    context = Context(Runtime(),nothing,nothing,ServiceMap{Any}(),ServiceMap{Any}(),Dict{Symbol,Any}(),nothing)
-    context.fiber = Fiber(0,context,context,nothing,nothing,nothing,ServiceMap{Any}(),:active,0,(UInt64(0),),(UInt64(0),),ServiceMap{Binding}(),ServiceMap{Binding}(),Binding[],Any[],nothing,nothing,nothing,nothing,nothing,nothing)
+    context = Context(Runtime(),nothing,nothing,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(),nothing)
+    context.fiber = Fiber(0,context,context,nothing,nothing,nothing,Dict{String,Any}(),:active,0,(UInt64(0),),(UInt64(0),),Dict{String,Any}(),Dict{String,Any}(),Any[],Any[],nothing,nothing,nothing,nothing,nothing,nothing)
     eventdefaults!(context,defaultlisteners())
     context
 end
@@ -187,7 +156,7 @@ rootparent(context,::Nothing) = context
 rootparent(context,parent::Context) = rootcontext(parent)
 rootcontext(context::Context) = rootparent(context,context.parent)
 function derive(context::Context;definition=context.definition,metadata...)
-    Context(context.runtime,context,context.fiber,ServiceMap{Any}(),ServiceMap{Any}(),Dict{Symbol,Any}(metadata...),definition)
+    Context(context.runtime,context,context.fiber,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(metadata...),definition)
 end
 derive(context::Context,properties::Union{NamedTuple,AbstractDict}) = derive(context;(Symbol(key) => value for (key,value) in pairs(properties))...)
 
@@ -199,20 +168,20 @@ function contextvalue(field::Val{F},context::Context,key,default) where F
     end
 end
 metadata(context::Context,key,default=nothing) = contextvalue(Val(:metadata),context,Symbol(key),default)
-_realm(context::Context,name::Symbol) = contextvalue(Val(:realms),context,name,nothing)
+_realm(context::Context,name::String) = contextvalue(Val(:realms),context,name,nothing)
 "A service's visibility predicate, without exposing realm representation to consumers."
-servicefilter(context::Context,name) = let key=servicekey(name)
+servicefilter(context::Context,name) = let key=string(name)
     target -> _realm(target,key) == _realm(context,key)
 end
 definitioncontext(context) = something(context.definition,context)
 function isolate(context::Context,name,label=Realm(name))
     scope = derive(context)
-    scope.realms[servicekey(name)] = label
+    scope.realms[string(name)] = label
     scope
 end
 function intercept(context::Context,name,value)
     scope = derive(context)
-    scope.interceptions[servicekey(name)] = value
+    scope.interceptions[string(name)] = value
     scope
 end
 function assertactive(context::Context)
@@ -224,7 +193,7 @@ assertactive(fiber::Fiber) = assertactive(fiber.ctx)
 availablebinding(::Nothing,strict) = nothing
 availablebinding(binding::Binding,strict) = !strict || isactivated(contextfiber(binding.ctx)) ? binding : nothing
 "Resolve the published binding independently of injection admission."
-resolvebinding(context::Context,name;strict=true) = availablebinding(get(context.runtime.bindings,_realm(context,servicekey(name)),nothing)::Union{Nothing,Binding},strict)
+resolvebinding(context::Context,name;strict=true) = availablebinding(get(context.runtime.bindings,_realm(context,string(name)),nothing),strict)
 
 # Admission follows ownership ancestors, stopping at explicit realm boundaries.
 provisionat(provisions,::Nothing) = nothing
@@ -250,7 +219,7 @@ end
 admission(binding::Binding,context,name,realm) = (nothing,binding)
 admission(::Nothing,context,name,realm) = inheritable(context,context.fiber.ctx,name) ? inheritedadmission(context.fiber,name,realm) : nothing
 locateadmission(context,name,realm) = admission(localprovision(context.fiber,name,realm),context,name,realm)
-function _locate(context::Context,name::Symbol)
+function _locate(context::Context,name::String)
     definition = definitioncontext(context)
     locateadmission(definition,name,_realm(definition,name))
 end
@@ -260,7 +229,7 @@ end
 # This constructor only reads fixed fields and allocates fresh containers. An
 # unused view is removable; user service adaptation remains outside this boundary.
 Base.@assume_effects :removable @noinline function contextview(context::Context,definition::Context)
-    Context(getfield(context,:runtime),context,getfield(context,:fiber),ServiceMap{Any}(),ServiceMap{Any}(),Dict{Symbol,Any}(),definition)
+    Context(getfield(context,:runtime),context,getfield(context,:fiber),Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(),definition)
 end
 # The value barrier lets ordinary values discard their unused contextual view.
 @noinline scopedvalue(value,context::Context,definition::Context) = scoped(value,contextview(context,definition))
@@ -270,17 +239,17 @@ requiredvalue(::Nothing,context,key) = throw(CordisError(:INACTIVE_SERVICE,"cann
 requiredvalue(binding::Binding,context,key) = bindingvalue(binding,context)
 admittedvalue(::Nothing,context,key) = throw(CordisError(:MISSING_INJECT,"cannot get property \"$key\" without inject"))
 admittedvalue(found::Tuple,context,key) = requiredvalue(last(found),context,key)
-_managedservice(context::Context,key::Symbol) = admittedvalue(_locate(context,key),context,key)
+_managedservice(context::Context,key::String) = admittedvalue(_locate(context,key),context,key)
 function managedservice(context,key)
     if !haslisteners(context,"internal/get")
         _managedservice(context,key)
     else
         failure = CordisError(:MISSING_INJECT,"cannot get property \"$key\" without inject")
-        waterfall(context,"internal/get",context,String(key),failure;terminal=() -> _managedservice(context,key))
+        waterfall(context,"internal/get",context,key,failure;terminal=() -> _managedservice(context,key))
     end
 end
 function service(context::Context,name;strict=true,managed=true)
-    key = servicekey(name)
+    key = string(name)
     if managed && !isnothing(definitioncontext(context).fiber.component)
         managedservice(context,key)
     else
@@ -360,7 +329,7 @@ function withdrawbinding!(binding)
     runtask(() -> releasebinding!(binding))
 end
 function provide(context::Context,name,value=nothing;check=nothing)
-    key = servicekey(name)
+    key = string(name)
     effect(context;label="provide($key)") do
         binding = publishbinding!(context,key,value,check)
         () -> withdrawbinding!(binding)
@@ -380,7 +349,7 @@ injectionpolicy(fiber::Fiber,name) = get(fiber.inject,name,nothing)
 admissionpolicy(::Nothing,name) = nothing
 admissionpolicy(found::Tuple,name) = injectionpolicy(first(found),name)
 function interceptionchain(context::Context,name)
-    key = servicekey(name)
+    key = string(name)
     chain = Any[scope.interceptions[key] for scope in ContextPath(context) if haskey(scope.interceptions,key)]
     reverse!(chain)
     policy = admissionpolicy(_locate(context,key),key)
@@ -396,8 +365,8 @@ struct Namespace
     context::Context
     prefix::String
 end
-Base.getproperty(namespace::Namespace,key::Symbol) = hasfield(Namespace,key) ? getfield(namespace,key) : service(namespace.context,Symbol(namespace.prefix,key))
-Base.setproperty!(namespace::Namespace,key::Symbol,value) = setservice!(namespace.context,Symbol(namespace.prefix,key),value)
+Base.getproperty(namespace::Namespace,key::Symbol) = hasfield(Namespace,key) ? getfield(namespace,key) : service(namespace.context,namespace.prefix*string(key))
+Base.setproperty!(namespace::Namespace,key::Symbol,value) = setservice!(namespace.context,namespace.prefix*string(key),value)
 
 metadataproperty(value,context,key) = value
 metadataproperty(::_Absent,context,key) = service(context,key;strict=false)
@@ -407,7 +376,7 @@ readaccessor(property::NamedTuple,context,key) = haskey(property,:get) ? propert
 contextproperty(context,::Val{:root}) = rootcontext(context)
 contextproperty(context,::Val{:std}) = Namespace(context,"std:")
 contextproperty(context,::Val{:registry}) = context.runtime.implementations
-contextproperty(context,::Val{K}) where K = readaccessor(get(context.runtime.properties,K,nothing),context,K)
+contextproperty(context,::Val{K}) where K = readaccessor(get(context.runtime.properties,string(K),nothing),context,K)
 contextfield(context::Context,::Val{K}) where K = getfield(context,K)
 contextfield(context::Context,::Val{:fiber}) = contextfiber(context)
 Base.getproperty(context::Context,key::Symbol) = hasfield(Context,key) ? contextfield(context,Val(key)) : contextproperty(context,Val(key))
@@ -430,9 +399,9 @@ function assignproperty!(property::NamedTuple,context,key,value)
         managedassignment!(context,key,value)
     end
 end
-Base.setproperty!(context::Context,key::Symbol,value) = hasfield(Context,key) ? setfield!(context,key,value) : assignproperty!(get(context.runtime.properties,key,nothing),context,key,value)
+Base.setproperty!(context::Context,key::Symbol,value) = hasfield(Context,key) ? setfield!(context,key,value) : assignproperty!(get(context.runtime.properties,string(key),nothing),context,key,value)
 function accessor(context::Context,name;get,set=nothing)
-    key = servicekey(name)
+    key = string(name)
     effect(context;label="accessor($key)") do
         !haskey(context.runtime.properties,key) || throw(ArgumentError("property $key is already declared"))
         context.runtime.properties[key] = (;get,set)
@@ -475,18 +444,18 @@ boundresult(property,context) = scoped(property,context)
 boundresult(property::Function,context) = BoundService(property,context,"")
 boundproperty(value,::Val{:ctx}) = value.context
 function boundproperty(value,::Val{K}) where K
-    associated = Symbol(value.name,":",K)
+    associated = value.name*":"*string(K)
     if haskey(value.context.runtime.properties,associated)
-        getproperty(value.context,associated)
+        getproperty(value.context,Symbol(associated))
     else
         boundresult(getproperty(value.value,K),value.context)
     end
 end
 Base.getproperty(value::BoundService,key::Symbol) = hasfield(typeof(value),key) ? getfield(value,key) : boundproperty(value,Val(key))
 function Base.setproperty!(value::BoundService,key::Symbol,item)
-    associated = Symbol(value.name,":",key)
+    associated = value.name*":"*string(key)
     if haskey(value.context.runtime.properties,associated)
-        setproperty!(value.context,associated,item)
+        setproperty!(value.context,Symbol(associated),item)
     else
         setproperty!(value.value,key,item)
     end
@@ -520,11 +489,11 @@ Base.@nospecializeinfer function _component(context::Context,@nospecialize(value
     aliases = context.runtime.aliases
     componentalias(get(aliases,component.callback,nothing),aliases,component)
 end
-Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!(() -> Implementation(component,Fiber[]),runtime.implementations,component.callback)::Implementation{Fiber}
+Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!(() -> Implementation(component,Any[]),runtime.implementations,component.callback)
 function newfiber!(context,implementation,requirements,config,onconfig,ondispose,transform)
     context.runtime.counter += 1
     child = derive(context)
-    fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,0,nothing,nothing,ServiceMap{Binding}(),nothing,Binding[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
+    fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,0,nothing,nothing,Dict{String,Any}(),nothing,Any[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
     child.fiber = fiber
     push!(implementation.fibers,fiber)
     indexfiber!(fiber)
@@ -538,9 +507,8 @@ function releasecomponent!(fiber::Fiber)
     emit(fiber.ctx,"internal/plugin",fiber)
     disposecallback(fiber.ondispose,fiber)
     unindexfiber!(fiber)
-    implementation = fiber.runtime::Implementation{Fiber}
-    filter!(other -> other !== fiber,implementation.fibers)
-    isempty(implementation.fibers) && delete!(fiber.ctx.runtime.implementations,fiber.component.callback)
+    filter!(other -> other !== fiber,fiber.runtime.fibers)
+    isempty(fiber.runtime.fibers) && delete!(fiber.ctx.runtime.implementations,fiber.component.callback)
     leak(fiber.parent,fiber.ownerhandle)
     nothing
 end
@@ -593,55 +561,44 @@ servicepayload(::Nothing) = nothing
 servicepayload(binding::Binding) = binding.value
 function notifyservice!(context,name,filter)
     binding = resolvebinding(context,name;strict=false)
-    emit(context,"internal/service",String(name),servicepayload(binding);thisarg=context,filter=target -> filter(target,name))
+    emit(context,"internal/service",name,servicepayload(binding);thisarg=context,filter=target -> filter(target,name))
 end
-# D⁻¹ maps a declared coeffect to its registered consumers. Reentrant
-# callbacks observe a snapshot, and every new/replaced fiber resolves its own
-# requirements on admission. Realm predicates remain live during notification.
-struct DependencyIndex
-    byname::Dict{Symbol,Vector{Fiber}}
-end
-DependencyIndex() = DependencyIndex(Dict{Symbol,Vector{Fiber}}())
-dependencyindex(context::Context) = get(context.runtime.attachments,DependencyIndex,nothing)::Union{Nothing,DependencyIndex}
-function indexfiber!(fiber::Fiber)
-    if !isempty(fiber.inject)
-        index = get!(DependencyIndex,fiber.ctx.runtime.attachments,DependencyIndex)::DependencyIndex
-        foreach(name -> push!(get!(Vector{Fiber},index.byname,name),fiber),keys(fiber.inject))
-    end
-    nothing
-end
-function unindexname!(index,name,fiber)
-    consumers = get(index,name,nothing)
-    if !isnothing(consumers)
-        filter!(other -> other !== fiber,consumers)
-        isempty(consumers) && delete!(index,name)
-    end
+# Inverse dependency relation: a key maps to the fibers declaring it.
+const DependencyIndex = Dict{String,Vector{Fiber}}
+dependencyindex(context::Context) = get(context.runtime.attachments,dependencyindex,nothing)::Union{Nothing,DependencyIndex}
+dependencyindex!(context::Context) = attachment!(DependencyIndex,context,dependencyindex)::DependencyIndex
+
+indexfiber!(fiber::Fiber) = foreach(name -> push!(get!(Vector{Fiber},dependencyindex!(fiber.ctx),name),fiber),keys(fiber.inject))
+unindexname!(index,name,::Nothing,fiber) = nothing
+function unindexname!(index,name,consumers::Vector{Fiber},fiber)
+    filter!(!==(fiber),consumers)
+    isempty(consumers) && delete!(index,name)
     nothing
 end
 unindexfiber!(::Nothing,fiber) = nothing
-unindexfiber!(index::DependencyIndex,fiber) = foreach(name -> unindexname!(index.byname,name,fiber),keys(fiber.inject))
+unindexfiber!(index::DependencyIndex,fiber) = foreach(name -> unindexname!(index,name,get(index,name,nothing),fiber),keys(fiber.inject))
 unindexfiber!(fiber::Fiber) = unindexfiber!(dependencyindex(fiber.ctx),fiber)
+
+# Snapshot before invoking callbacks: registrations, replacement and retirement
+# may reenter notification. The realm/admission predicate remains live.
 dependencysnapshot(::Nothing) = ()
 dependencysnapshot(consumers::Vector{Fiber}) = copy(consumers)
 affectedfibers(::Nothing,names) = ()
-affectedfibers(index::DependencyIndex,names::Tuple{Symbol}) = dependencysnapshot(get(index.byname,only(names),nothing))
-affectedfibers(index::DependencyIndex,names) = unique!(foldl(append!,(get(index.byname,name,()) for name in names);init=Fiber[]))
+affectedfibers(index::DependencyIndex,names::Tuple{String}) = dependencysnapshot(get(index,only(names),nothing))
+affectedfibers(index::DependencyIndex,names) = unique!(foldl(append!,(get(index,name,()) for name in names);init=Fiber[]))
 function notifydependencies!(context,names,filter::F) where F
     foreach(fiber -> refreshbindings!(fiber,names,filter),affectedfibers(dependencyindex(context),names))
     nothing
 end
-notificationfilter(context,::Nothing) = (target,name) -> _realm(target,name) == _realm(context,name)
-notificationfilter(context,filter) = (target,name) -> filter(target,String(name))
-function notify!(context::Context,names;filter=nothing)
-    changed = Tuple(servicekey(name) for name in names)
-    admitted = notificationfilter(context,filter)
-    notifydependencies!(context,changed,admitted)
+function notify!(context::Context,names;filter=(target,name) -> _realm(target,name)==_realm(context,name))
+    changed = Tuple(string(name) for name in names)
+    notifydependencies!(context,changed,filter)
     if haslisteners(context,"internal/service")
-        foreach(name -> notifyservice!(context,name,admitted),changed)
+        foreach(name -> notifyservice!(context,name,filter),changed)
     end
     nothing
 end
-notify!(context::Context,name::Union{AbstractString,Symbol};kwargs...) = notify!(context,(name,);kwargs...)
+notify!(context::Context,name::Union{String,Symbol}) = notify!(context,(name,))
 function notifyrealm!(context,name,realm)
     filter = (target,key) -> _realm(target,key) == realm
     notifydependencies!(context,(name,),filter)
@@ -662,7 +619,7 @@ end
 resolveconfig(fiber::Fiber,config) = invokecallback(_resolved_atworld,fiber,config)
 
 implementationfibers(::Nothing) = Fiber[]
-implementationfibers(implementation::Implementation{Fiber}) = copy(implementation.fibers)
+implementationfibers(implementation::Implementation) = Fiber[implementation.fibers...]
 Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(previous::Component),@nospecialize(following::Component))
     delete!(runtime.aliases,following.callback)
     if previous.callback !== following.callback
@@ -673,7 +630,7 @@ Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(p
 end
 function assignimplementation!(fiber,target)
     if fiber.runtime !== target
-        filter!(other -> other !== fiber,(fiber.runtime::Implementation{Fiber}).fibers)
+        filter!(other -> other !== fiber,fiber.runtime.fibers)
         push!(target.fibers,fiber)
     end
     fiber.runtime = target
@@ -713,14 +670,14 @@ end
 "A value plan for a scope: missing maps are preserved; absent realm entries inherit."
 struct ScopeChange
     parent::Context
-    realms::Union{Missing,Tuple{Vararg{Pair{Symbol,Any}}}}
-    interceptions::Union{Missing,Tuple{Vararg{Pair{Symbol,Any}}}}
+    realms::Union{Missing,Tuple{Vararg{Pair{String,Any}}}}
+    interceptions::Union{Missing,Tuple{Vararg{Pair{String,Any}}}}
     owner::Union{Nothing,Fiber}
     provider::Union{Nothing,Fiber}
 end
 scopeentries(::Missing) = missing
-scopeentries(entries) = Tuple(Pair{Symbol,Any}(servicekey(key),value) for (key,value) in entries)
-scopeentries(entries::Union{AbstractDict,NamedTuple}) = Tuple(Pair{Symbol,Any}(servicekey(key),value) for (key,value) in pairs(entries))
+scopeentries(entries) = Tuple(Pair{String,Any}(string(key),value) for (key,value) in entries)
+scopeentries(entries::Union{AbstractDict,NamedTuple}) = Tuple(Pair{String,Any}(string(key),value) for (key,value) in pairs(entries))
 ScopeChange(parent::Context;realms=missing,interceptions=missing,owner=nothing,provider=nothing) = ScopeChange(parent,scopeentries(realms),scopeentries(interceptions),owner,provider)
 liveowner(::Nothing) = false
 liveowner(fiber::Fiber) = !isnothing(lifecycle(fiber).uid)
@@ -748,7 +705,7 @@ end
 requestedrealm(realm,parent,name) = realm
 requestedrealm(::Nothing,parent,name) = inheritedrealm!(parent,name)
 function scopeassignments(context,parent,entries)
-    requested = Dict{Symbol,Any}(entries)
+    requested = Dict{String,Any}(entries)
     names = keys(context.realms) ∪ keys(requested)
     [name => requestedrealm(get(requested,name,nothing),parent,name) for name in names]
 end
@@ -782,7 +739,7 @@ function movebinding!(binding,context,key,previous,realm)
     nothing
 end
 function remap!(context::Context,name,realm)
-    key = servicekey(name)
+    key = string(name)
     previous = _realm(context,key)
     context.realms[key] = realm
     binding = get(context.runtime.bindings,previous,nothing)
@@ -802,5 +759,5 @@ function componentorigin(context::Context)
     (;owner,name=componentname(named.component))
 end
 "A read-only, allocation-at-inspection snapshot of a fiber."
-inspect(fiber::Fiber) = (;uid=fiber.uid,state=fiber.state,name=componentname(fiber.component),config=fiber.config,error=fiber.error,parent=fiber.parent.fiber.uid,requirements=String.(collect(keys(fiber.inject))),provisions=[(name=String(b.name),uid=b.uid,realm=b.realm) for b in fiber.provisions],effects=geteffects(fiber))
+inspect(fiber::Fiber) = (;uid=fiber.uid,state=fiber.state,name=componentname(fiber.component),config=fiber.config,error=fiber.error,parent=fiber.parent.fiber.uid,requirements=collect(keys(fiber.inject)),provisions=[(name=b.name,uid=b.uid,realm=b.realm) for b in fiber.provisions],effects=geteffects(fiber))
 inspect(context::Context) = [inspect(fiber) for implementation in values(context.runtime.implementations) for fiber in implementation.fibers]

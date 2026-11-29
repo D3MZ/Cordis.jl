@@ -52,7 +52,7 @@ export function compareOptimization(before, after, baseline, current, refactor, 
 const number = value => Number.isFinite(value) ? value.toLocaleString('en-US', { maximumSignificantDigits: 5 }) : '—';
 export function renderOptimization(report) {
   return [
-    '### Symbolic service and dependency notification benchmarks', '',
+    '### Indexed dependency notification and lookup benchmarks', '',
     'Same-run BenchmarkTools measurements against the immediately preceding pinned source. Fixture creation and disposal are outside these kernel timings; all 180 feature scenarios still include their lifecycle work. Independent callbacks retain their within-notification snapshot semantics; the sparse workloads register unrelated pending consumers.', '',
     '| Kernel | Baseline ns | Current ns | Speedup | Baseline bytes | Current bytes | Baseline allocations | Current allocations |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
