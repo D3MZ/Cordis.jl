@@ -69,6 +69,18 @@ jobs:
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl 2>&1 | tee benchmark/results/julia.log
+      - name: Measure symbolic dependency baseline
+        if: always()
+        continue-on-error: true
+        env:
+          CORDIS_OPTIMIZATION_RESULTS: ${{ github.workspace }}/benchmark/results/optimization-before.json
+        run: julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 benchmark/optimization.jl 2>&1 | tee benchmark/results/optimization-before.log
+      - name: Measure symbolic dependency candidate
+        if: always()
+        continue-on-error: true
+        env:
+          CORDIS_OPTIMIZATION_RESULTS: ${{ github.workspace }}/benchmark/results/optimization-after.json
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/optimization.jl 2>&1 | tee benchmark/results/optimization-after.log
       - name: Measure Cordis features
         id: cordis
         if: always()

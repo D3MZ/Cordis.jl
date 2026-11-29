@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { compareRefactor, compareComponents, compareArchitecture, compareIsolation, compactArchitecture, renderRefactor, renderComponents, renderArchitecture, renderIsolation } from './comparison-report.mjs';
 import { architectureSvg } from './architecture-svg.mjs';
+import { compareOptimization, renderOptimization } from './optimization-report.mjs';
 
 const benchmarkRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = dirname(benchmarkRoot);
@@ -31,6 +32,8 @@ const previous = await readJson(process.env.CORDIS_BEFORE_RESULTS ?? resolve(res
 const components = await readJson(process.env.CORDIS_COMPONENTS_RESULTS ?? resolve(resultsRoot, 'components.json'), 'Components results');
 const architecture = await readJson(process.env.CORDIS_ARCHITECTURE_RESULTS ?? resolve(resultsRoot, 'architecture.json'), 'Architecture results');
 const isolation = await readJson(process.env.CORDIS_ISOLATION_RESULTS ?? resolve(resultsRoot, 'isolation.json'), 'Ownership results');
+const optimizationBefore = await readJson(resolve(resultsRoot, 'optimization-before.json'), 'Optimization baseline');
+const optimizationAfter = await readJson(resolve(resultsRoot, 'optimization-after.json'), 'Optimization current');
 const descriptions = new Map();
 for (const feature of inventory?.features ?? []) {
   if (descriptions.has(feature.id)) globalErrors.push(`Duplicate inventory ID: ${feature.id}`);
@@ -111,6 +114,9 @@ const refactorComparison = compareRefactor(previous, julia, inventory, configura
 const componentsComparison = compareComponents(components, julia, configuration ?? {});
 const architectureComparison = compareArchitecture(architecture, julia, configuration ?? {}, architectureManifest);
 const isolationComparison = compareIsolation(isolation, julia);
+const optimizationComparison = compareOptimization(optimizationBefore, optimizationAfter, previous, julia, refactorComparison, componentsComparison, configuration ?? {optimization_gate: {}});
+globalErrors.push(...optimizationComparison.errors.map(error => 'Optimization: ' + error));
+if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_HEAD_REF === configuration?.optimization_gate?.branch && optimizationComparison.target_status !== 'met') globalErrors.push('Symbolic-dependency performance merge gate not met');
 for (const [name, comparison] of [['Refactor', refactorComparison], ['Components', componentsComparison], ['Architecture', architectureComparison], ['Ownership', isolationComparison]]) {
   globalErrors.push(...comparison.errors.map(error => name + ': ' + error));
 }
@@ -181,7 +187,7 @@ const diagnostics = [
   ...(globalErrors.length ? ['### Run diagnostics', '', ...globalErrors.map(error => `- ${escapeCell(error)}`), ''] : []),
   ...(failures.length ? ['### Scenario diagnostics', '', ...failures.map(row => `- **${row.id} — ${escapeCell(row.status)}:** ${row.errors.map(diagnosticLine).join('; ')}`)] : []),
 ].join('\n');
-const generatedBlock = [metadata, summary, renderRefactor(refactorComparison, rows), renderComponents(componentsComparison), renderArchitecture(architectureComparison), renderIsolation(isolationComparison), featureTables(), diagnostics].filter(Boolean).join('\n\n');
+const generatedBlock = [metadata, summary, renderRefactor(refactorComparison, rows), renderOptimization(optimizationComparison), renderComponents(componentsComparison), renderArchitecture(architectureComparison), renderIsolation(isolationComparison), featureTables(), diagnostics].filter(Boolean).join('\n\n');
 
 let readmeUpdated = false;
 try {
@@ -201,7 +207,7 @@ const report = {
   workflow_url: workflowUrl, counts, readme_updated: readmeUpdated,
   runtimes: { julia: runtimeMetadata(julia), cordis: runtimeMetadata(cordis), baseline: runtimeMetadata(previous) },
   errors: globalErrors, features: rows,
-  comparisons: { refactor: refactorComparison, components: componentsComparison, isolation: isolationComparison },
+  comparisons: { refactor: refactorComparison, optimization: optimizationComparison, components: componentsComparison, isolation: isolationComparison },
   architecture: compactArchitecture(architectureComparison),
 };
 await persist(resolve(resultsRoot, 'latest.json'), JSON.stringify(report, null, 2) + '\n');

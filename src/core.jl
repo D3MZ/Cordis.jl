@@ -187,7 +187,7 @@ rootparent(context,::Nothing) = context
 rootparent(context,parent::Context) = rootcontext(parent)
 rootcontext(context::Context) = rootparent(context,context.parent)
 function derive(context::Context;definition=context.definition,metadata...)
-    Context(context.runtime,context,context.fiber,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(metadata...),definition)
+    Context(context.runtime,context,context.fiber,ServiceMap{Any}(),ServiceMap{Any}(),Dict{Symbol,Any}(metadata...),definition)
 end
 derive(context::Context,properties::Union{NamedTuple,AbstractDict}) = derive(context;(Symbol(key) => value for (key,value) in pairs(properties))...)
 
