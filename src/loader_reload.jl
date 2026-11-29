@@ -3,15 +3,17 @@ export ReloadCoordinator, reload!, reloadunits, watchreload!
 function reloadunit(reaches, remaining, seed)
     members = Set((seed,))
     footprint = copy(reaches[seed])
-    following = Set(candidate for candidate in remaining if candidate ∉ members && !isdisjoint(footprint, reaches[candidate]))
-    while !isempty(following)
+    following = Set{eltype(remaining)}()
+    converged = false
+    while !converged
+        union!(following, Iterators.filter(candidate -> candidate ∉ members && !isdisjoint(footprint, reaches[candidate]), remaining))
+        converged = isempty(following)
         union!(members, following)
         foreach(candidate -> union!(footprint, reaches[candidate]), following)
-        following = Set(candidate for candidate in remaining if candidate ∉ members && !isdisjoint(footprint, reaches[candidate]))
+        empty!(following)
     end
     members
 end
-"Connected affected reload units; sharing an unchanged module does not merge units."
 function reloadunits(oldgraph::ModuleGraph, newgraph::ModuleGraph, components, changed)
     roots, changedset = collect(components), Set(String(path) for path in changed)
     reaches = map(roots) do root
@@ -111,7 +113,6 @@ function queuereload!(coordinator, path, debounce)
         end
     end
 end
-"Compose canonical changed roots, ordered filesystem filters and trailing debounce."
 function watchreload!(coordinator::ReloadCoordinator, filesystem::FileSystem;
                       root=only(modulepaths(coordinator.loader, (".",))), files=["**/*.jl", "**/Project.toml", "**/Manifest.toml"], debounce=0.1)
     coordinator.stopped && throw(ArgumentError("reload coordinator is stopped"))
@@ -128,7 +129,7 @@ function reloadplan(graph, canonical, resolutionchanges)
     affected = moduleclosure(graph, changed; reverse=true)
     hostaffected, nativeaffected = affected ∩ graph.hosts, changed ∩ graph.native
     prohibited = hostaffected ∪ nativeaffected
-    components = sort!([root for root in keys(graph.components) ∩ affected if isdisjoint(moduleclosure(graph, [root]), prohibited)])
+    components = sort!([root for root in keys(graph.components) ∩ affected if isdisjoint(moduleclosure(graph, (root,)), prohibited)])
     skipped = Any[(urls=sort!(collect(paths)), reason=reason) for (paths, reason) in
         ((hostaffected, "host-module"), (nativeaffected, "native-addon")) if !isempty(paths)]
     (; changed, affected, components, skipped)
@@ -141,8 +142,6 @@ function settlereload!(fiber)
     try
         wait(fiber)
     catch error
-        # Preparation alone aborts a unit. An activation error belongs to the
-        # resulting Fiber and remains inspectable after the transaction settles.
         isnothing(lifecycle(fiber).error) && rethrow()
     end
     fiber

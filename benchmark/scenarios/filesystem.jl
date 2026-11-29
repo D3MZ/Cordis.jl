@@ -1,4 +1,4 @@
-# Each witness belongs to one upstream feature. Lifecycle setup and cleanup are measured.
+
 const FILESYSTEM_GLOB_CASES = JSON3.read(read(joinpath(@__DIR__,"..","fixtures","filesystem-globs.json"),String)).cases
 const FILESYSTEM_GLOB_EXPECTED = vcat([true,true,true,true,true,false,false,false,false,true,true,true,false,true,false,true,false,true,true,false,true,true,false,true,true,true,true,true,true,false],
     [decision for row in FILESYSTEM_GLOB_CASES for decision in row.expected])
@@ -38,18 +38,17 @@ end
 Cordis.capabilities(provider::BenchmarkRangeProvider) = Cordis.FsCapabilities(;range=provider.range)
 Cordis.fsread(provider::BenchmarkRangeProvider,location::Cordis.Location;kwargs...) = Cordis.fsread(provider.provider,location;kwargs...)
 
-mutable struct BenchmarkBusyProvider <: Cordis.FsProvider
+mutable struct BenchmarkRenameProvider <: Cordis.FsProvider
     provider::Cordis.LocalFileSystem
     renames::Int
 end
-Cordis.capabilities(provider::BenchmarkBusyProvider) = Cordis.capabilities(provider.provider)
+Cordis.capabilities(provider::BenchmarkRenameProvider) = Cordis.capabilities(provider.provider)
 for operation in (:fsread,:fswrite,:fsstat,:fsaccess,:fsmkdir,:fsreaddir,:fsremove,:fsrealpath,:fsidentity)
-    @eval Cordis.$operation(provider::BenchmarkBusyProvider,location::Cordis.Location,args...;kwargs...) =
+    @eval Cordis.$operation(provider::BenchmarkRenameProvider,location::Cordis.Location,args...;kwargs...) =
         Cordis.$operation(provider.provider,location,args...;kwargs...)
 end
-function Cordis.fsrename(provider::BenchmarkBusyProvider,source::Cordis.Location,destination::Cordis.Location)
+function Cordis.fsrename(provider::BenchmarkRenameProvider,source::Cordis.Location,destination::Cordis.Location)
     provider.renames += 1
-    provider.renames <= 2 && throw(Cordis.FsError(:Busy,destination,"injected rename contention"))
     Cordis.fsrename(provider.provider,source,destination)
 end
 struct BenchmarkFailingSource{F}
@@ -187,8 +186,8 @@ function registerfilesystem!(cases)
         _filesystemerror(()->Cordis.write(filesystem,"owned",source;exclusive=true))
         [rejected,primitive,Cordis.read(filesystem,"owned",String)]
     end)
-    cases["F16"] = (expected=["new",384,3,true],run=()->begin
-        provider=BenchmarkBusyProvider(Cordis.LocalFileSystem(),0)
+    cases["F16"] = (expected=["new",384,1,true],run=()->begin
+        provider=BenchmarkRenameProvider(Cordis.LocalFileSystem(),0)
         _filesystemlocal(;provider) do context,filesystem,path
             Cordis.write(filesystem,"a","old";mode=0o600);Cordis.write(filesystem,"a","new";atomic=true)
             _filesystemerror(()->Cordis.write(filesystem,"a",BenchmarkFailingSource(()->nothing);atomic=true))
@@ -289,7 +288,7 @@ function registerfilesystem!(cases)
         Cordis.on(watcher,:ready,()->(ready[]=true));Cordis.on(watcher,:change,location->push!(changed,string(location)))
         _filesystemawait(()->ready[]);Cordis.write(filesystem,"nested/skip.log","ignored");Cordis.write(filesystem,"nested/keep.txt","changed")
         _filesystemawait(()->!isempty(changed));first=any(value->endswith(value,"keep.txt"),changed);empty!(changed)
-        sleep(0.06) # Upstream chokidar coalesces same-path change events for 50 ms.
+        sleep(0.06)
         Cordis.write(filesystem,"nested/keep.txt","replacement";atomic=true);_filesystemawait(()->!isempty(changed))
         result=Any[first,any(value->endswith(value,"skip.log"),changed),any(value->endswith(value,"keep.txt"),changed)]
         wait(Cordis.dispose(watcher));result

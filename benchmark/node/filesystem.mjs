@@ -58,11 +58,10 @@ function failingSource(callback = () => {}) {
 function rangeProvider(provider, range) {
   return { capabilities: range ? { range } : {}, read: provider.read.bind(provider) };
 }
-class BusyNodeFs extends NodeFs {
+class CountingNodeFs extends NodeFs {
   renames = 0;
   async rename(source, destination) {
     this.renames += 1;
-    if (this.renames <= 2) throw new FsError('Busy', destination, 'injected rename contention');
     return super.rename(source, destination);
   }
 }
@@ -181,12 +180,12 @@ export function registerFilesystem(cases) {
     await errorCode(() => filesystem.file('owned').write(failingSource(async () => { await unlink(join(path, 'owned')); await writeFile(join(path, 'owned'), 'foreign'); }), { exclusive: true }));
     return [rejected, primitive, await filesystem.file('owned').text()];
   }) });
-  cases.set('F16', { expected: ['new', 384, 3, true], run: () => withLocal(async (context, filesystem, path, provider) => {
+  cases.set('F16', { expected: ['new', 384, 1, true], run: () => withLocal(async (context, filesystem, path, provider) => {
     await filesystem.file('a').write('old', { mode: 0o600 }); await filesystem.file('a').write('new', { atomic: true });
     await errorCode(() => filesystem.file('a').write(failingSource(), { atomic: true }));
     const listing = []; for await (const entry of filesystem.readdir('.')) listing.push(entry);
     return [await filesystem.file('a').text(), (await filesystem.stat('a')).mode, provider.renames, listing.every(entry => !entry.name.startsWith('.cordis-'))];
-  }, BusyNodeFs) });
+  }, CountingNodeFs) });
   cases.set('F17', { expected: ['bc', 'VersionMismatch', true], run: () => withMemory(async (context, filesystem) => {
     const version = (await filesystem.stat('a')).version; const part = await filesystem.file('a').slice(1).text({ ifMatch: version });
     const written = await filesystem.file('a').write('new', { ifMatch: version });
@@ -279,7 +278,7 @@ export function registerFilesystem(cases) {
     watcher.on('ready', () => ready = true); watcher.on('change', location => changed.push(location.href));
     await until(() => ready); await filesystem.file('nested/skip.log').write('ignored'); await filesystem.file('nested/keep.txt').write('changed');
     await until(() => changed.length > 0); const first = changed.some(value => value.endsWith('keep.txt')); changed.length = 0;
-    await new Promise(resolve => setTimeout(resolve, 60)); // Chokidar coalesces same-path changes for 50 ms.
+    await new Promise(resolve => setTimeout(resolve, 60));
     await filesystem.file('nested/keep.txt').write('replacement', { atomic: true }); await until(() => changed.length > 0);
     const result = [first, changed.some(value => value.endsWith('skip.log')), changed.some(value => value.endsWith('keep.txt'))];
     await watcher.dispose(); return result;

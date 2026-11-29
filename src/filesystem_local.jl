@@ -1,6 +1,5 @@
 public filelocation, filesystemerror, nativestat, nativeversion, entrypath
 
-"""Local provider using native handles. Version tokens are metadata fingerprints, not CAS locks."""
 struct LocalFileSystem <: FsProvider end
 function LocalFileSystem(ctx::Context; prefix="file:")
     provider = LocalFileSystem()
@@ -10,7 +9,6 @@ end
 capabilities(::LocalFileSystem) = FsCapabilities(; range=:unsigned, exclusive=true,
     conditional_stat=true, conditional_read=true, conditional_write=true)
 
-"Project a checked file URI onto this platform's native absolute path; performs no I/O."
 function localpath(location::Location)
     uri = location.uri
     uri.scheme == "file" || throw(FsError(:InvalidPath, location, "local paths require file URLs"))
@@ -33,7 +31,6 @@ function platformpath(::Val{false},uri,path,location)
     path
 end
 
-"Project a native absolute path onto a checked file URI; performs no I/O."
 function filelocation(path::AbstractString)
     native = abspath(path)
     Sys.iswindows() && (native = replace(native,'\\'=>'/'))
@@ -50,7 +47,6 @@ const _fserrorcodes = Dict(
     Base.UV_ENAMETOOLONG => :InvalidPath, Base.UV_EINVAL => :InvalidPath,
     Base.UV_ENOSYS => :NotSupported, Base.UV_ENOTSUP => :NotSupported,
 )
-"Translate a native filesystem boundary error into the provider error vocabulary."
 filesystemerror(error::FsError,location,operation) = error
 localerrorcode(error::Base.IOError) = error.code
 localerrorcode(error::SystemError) = -Int32(error.errnum)
@@ -70,20 +66,17 @@ function _localcall(callback, location, operation)
         throw(filesystemerror(error, location, operation))
     end
 end
-"Read native stat metadata, raising Julia's IO error when the native stat carries errno."
 function nativestat(path; follow=true)
     stats = follow ? Base.stat(path) : Base.lstat(path)
     stats.ioerrno == 0 || Base.uv_error("stat", stats.ioerrno)
     stats
 end
 _localtype(stats) = isfile(stats) ? :file : isdir(stats) ? :directory : islink(stats) ? :symlink : :other
-"A metadata fingerprint shared by native reads and native watch reconciliation; not a CAS lock."
 nativeversion(stats) = string(stats.device, '-', stats.inode, '-', reinterpret(UInt64, stats.mtime), '-',
     reinterpret(UInt64, stats.ctime), '-', stats.size)
 _localstats(stats) = FsStats(; type=_localtype(stats), size=stats.size, mtime=stats.mtime,
     version=isfile(stats) ? nativeversion(stats) : nothing, mode=stats.mode & 0o7777,
     inode=stats.inode,device=stats.device)
-"Select the native directory entry itself by removing trailing separators except at the root."
 entrypath(path::AbstractString) = something(findlast(!=('/'), path), 0) == 0 ? "/" : String(rstrip(path, Sys.iswindows() ? ('/', '\\') : ('/',)))
 
 function fsstat(::LocalFileSystem, location::Location; follow=true)
@@ -150,16 +143,15 @@ function Base.read(stream::LocalRead, count::Integer)
     count==0 || stream.closed || stream.ended ? UInt8[] : readlocalrange!(stream,Int(count))
 end
 function readlocalrange!(stream,count)
-    result = UInt8[]
-    if !isempty(stream.buffered)
-        copied = min(Int(count), length(stream.buffered))
-        append!(result, @view stream.buffered[1:copied])
-        deleteat!(stream.buffered, 1:copied)
+    copied = min(count,length(stream.buffered))
+    requested = min(count-copied,something(stream.remaining,count))
+    if copied == 0
+        _localread(stream,requested)
+    else
+        result = splice!(stream.buffered,1:copied)
+        requested > 0 && append!(result,_localread(stream,requested))
+        result
     end
-    requested = Int(count) - length(result)
-    stream.remaining === nothing || (requested = min(requested, stream.remaining))
-    requested > 0 && append!(result, _localread(stream, requested))
-    result
 end
 Base.read(stream::LocalRead) = readall(stream)
 Base.read(stream::LocalRead, ::Type{UInt8}) = isempty(bytes=read(stream, 1)) ? throw(EOFError()) : only(bytes)
@@ -193,10 +185,12 @@ function fsread(::LocalFileSystem, location::Location; start=0, stop=nothing, if
             stats = stat(handle)
             ifmatch === nothing || matchversion(_localstats(stats), ifmatch, location)
             isdir(stats) && throw(FsError(:IsADirectory, location, "cannot read a directory"))
-            poller = isfile(stats) || Sys.iswindows() ? nothing : FileWatching.FDWatcher(Base.fd(handle), true, false)
-            source = LocalRead(handle, location, poller, isfile(stats) ? Int(stats.size) : nothing, UInt8[], false, false)
-            range = start != 0 || stop !== nothing ? RangeRead(source,Int(start),stop===nothing ? nothing : max(Int(stop)-Int(start),0)) : source
-            FsRead(range; version=isfile(stats) ? nativeversion(stats) : nothing)
+            regular = isfile(stats)
+            poller = regular || Sys.iswindows() ? nothing : FileWatching.FDWatcher(Base.fd(handle), true, false)
+            source = LocalRead(handle, location, poller, regular ? Int(stats.size) : nothing, UInt8[], false, false)
+            regular && start > 0 && seek(source,Int(start))
+            range = start != 0 || stop !== nothing ? RangeRead(source,regular ? 0 : Int(start),stop===nothing ? nothing : max(Int(stop)-Int(start),0)) : source
+            FsRead(range; version=regular ? nativeversion(stats) : nothing)
         catch
             close(handle)
             rethrow()
@@ -222,12 +216,7 @@ function _writebody(handle::IO, source::IO)
     end
 end
 _writebody(handle::IO, source::AbstractVector{UInt8}) = write(handle, source)
-function _writebody(handle::IO, source)
-    for bytes in source
-        bytes isa AbstractVector{UInt8} || throw(ArgumentError("stream chunks must be bytes"))
-        write(handle, bytes)
-    end
-end
+_writebody(handle::IO, source) = foreach(bytes -> write(handle,bytes),source)
 function fswrite(provider::LocalFileSystem, location::Location, source; mode=nothing, exclusive=false, atomic=false, ifmatch=nothing)
     atomic && throw(FsError(:NotSupported, location, "atomic local writes compose through staging"))
     _localcall(location, :write) do path
@@ -273,7 +262,6 @@ function fsreaddir(::LocalFileSystem, location::Location)
     _localcall(location, :readdir) do path
         names = readdir(path; sort=false)
         map(names) do name
-            # Match Node's Dirent name decoding; link targets use strict decoding below.
             FsEntry(isvalid(name) ? name : decodetext(codeunits(name)), _localtype(nativestat(joinpath(path,name); follow=false)))
         end
     end
@@ -291,7 +279,6 @@ function fsremove(::LocalFileSystem, location::Location; recursive=false, force=
 end
 function fsrename(::LocalFileSystem, source::Location, destination::Location)
     _localcall(destination, :rename) do target
-        # uv_fs_rename provides replacement semantics without Base.mv's copy fallback.
         Base.Filesystem.rename(entrypath(localpath(source)), entrypath(target))
         nothing
     end

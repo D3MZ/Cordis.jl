@@ -12,7 +12,6 @@ MemoryDirectory() = MemoryDirectory(Dict{String,MemoryEntry}(), time())
 _entrytype(::MemoryFile) = :file
 _entrytype(::MemoryDirectory) = :directory
 
-"""In-memory provider with owned bytes and exact, synchronized revision checks."""
 mutable struct MemoryFileSystem <: FsProvider
     guard::ReentrantLock
     roots::Dict{String,MemoryDirectory}
@@ -39,7 +38,6 @@ mutable struct MemorySubscription{F}
     names::Vector{String}
     active::Bool
 end
-"Subscribe to writes below a memory location; changes carry an immutable relative-name tuple."
 function onmemorychange(callback,provider::MemoryFileSystem,location::Location)
     root,names=_memorylocation(location)
     subscription=MemorySubscription(callback,root,names,true)
@@ -71,7 +69,7 @@ end
 function _memorylocation(location::Location)
     ishierarchical(location) || throw(FsError(:InvalidPath, location, "memory entries need a hierarchy"))
     root = string(URIs.URI(location.uri; path="", query=nothing, fragment=nothing))
-    names = [decodename(name, location) for name in split(location.uri.path, '/') if !isempty(name)]
+    names = [decodename(name, location) for name in eachsplit(location.uri.path, '/';keepempty=false)]
     root, names
 end
 
@@ -283,7 +281,7 @@ function _memorynotifytree!(provider, location, entry::MemoryFile)
 end
 function _memorynotifytree!(provider, location, entry::MemoryDirectory)
     foreach(collect(entry.children)) do (name, child)
-        _memorynotifytree!(provider, resolvepath([name], directorylocation(location)), child)
+        _memorynotifytree!(provider, resolvepath((name,), directorylocation(location)), child)
     end
 end
 

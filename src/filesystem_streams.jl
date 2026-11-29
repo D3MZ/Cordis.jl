@@ -1,6 +1,5 @@
 public OwnedRead, RangeRead, readall, materializebytes
 
-"A byte stream that transfers its owned buffer on a complete first read."
 mutable struct OwnedRead <: IO
     bytes::Vector{UInt8}
     offset::Int
@@ -9,6 +8,8 @@ end
 OwnedRead(bytes::Vector{UInt8}) = OwnedRead(bytes,0,false)
 Base.isopen(stream::OwnedRead) = !stream.closed
 Base.eof(stream::OwnedRead) = stream.closed || stream.offset >= length(stream.bytes)
+Base.position(stream::OwnedRead) = stream.offset
+Base.skip(stream::OwnedRead,count::Integer) = seek(stream,position(stream)+count)
 function Base.read(stream::OwnedRead,count::Integer)
     count >= 0 || throw(ArgumentError("negative read length"))
     complete=stream.offset==0 && count>=length(stream.bytes)
@@ -16,6 +17,7 @@ function Base.read(stream::OwnedRead,count::Integer)
 end
 function takeowned!(stream::OwnedRead)
     result=stream.bytes
+    stream.offset=length(result)
     stream.bytes=UInt8[]
     result
 end
@@ -26,11 +28,14 @@ function readownedrange!(stream::OwnedRead,count)
     result
 end
 Base.read(stream::OwnedRead) = read(stream,max(length(stream.bytes)-stream.offset,0))
-Base.read(stream::OwnedRead,::Type{UInt8}) = isempty(bytes=read(stream,1)) ? throw(EOFError()) : only(bytes)
+function Base.read(stream::OwnedRead,::Type{UInt8})
+    eof(stream) && throw(EOFError())
+    stream.offset += 1
+    stream.bytes[stream.offset]
+end
 Base.seek(stream::OwnedRead,position::Integer) = (position >= 0 || throw(ArgumentError("negative seek"));stream.offset=position;stream)
 Base.close(stream::OwnedRead) = (stream.closed=true;stream.bytes=UInt8[];nothing)
 
-"A stream that defers an acquisition failure to the first read."
 mutable struct FileReadStream <: IO
     source::Union{IO,Exception}
     closed::Bool
@@ -68,18 +73,13 @@ mutable struct RangeRead <: IO
     source::IO
     skip::Int
     remaining::Union{Nothing,Int}
-    initialized::Bool
     closed::Bool
 end
-RangeRead(source::IO,skip::Int,remaining::Union{Nothing,Int}) = RangeRead(source,skip,remaining,false,false)
-function seekskip(source,skip)
-    try
-        seek(source,skip)
-        0
-    catch error
-        error isa InterruptException && rethrow()
-        skip
-    end
+RangeRead(source::IO,skip::Int,remaining::Union{Nothing,Int}) = RangeRead(source,skip,remaining,false)
+seekskip(source,skip) = skip
+function seekskip(source::Union{Base.GenericIOBuffer,OwnedRead},count)
+    skip(source,count)
+    0
 end
 function discardbytes!(source,count)
     remaining=count
@@ -90,12 +90,9 @@ function discardbytes!(source,count)
     nothing
 end
 function _initializerange!(stream::RangeRead)
-    if !stream.initialized
-        stream.initialized=true
-        skip=stream.skip>0 ? seekskip(stream.source,stream.skip) : 0
-        discardbytes!(stream.source,skip)
-        stream.skip=0
-    end
+    skip=stream.skip
+    stream.skip=0
+    skip>0 && discardbytes!(stream.source,seekskip(stream.source,skip))
     nothing
 end
 Base.isopen(stream::RangeRead) = !stream.closed
@@ -116,7 +113,6 @@ end
 Base.read(stream::RangeRead, ::Type{UInt8}) = isempty(bytes = read(stream, 1)) ? throw(EOFError()) : only(bytes)
 Base.close(stream::RangeRead) = (stream.closed = true; close(stream.source); nothing)
 
-"""A negative-end slice with bounded look-behind, or a bounded tail capture."""
 mutable struct TailRead <: IO
     source::IO
     range::ByteSlice
@@ -194,7 +190,7 @@ function Base.read(stream::TailRead, count::Integer)
     _tailfill!(stream, Int(count))
     available = min(Int(count), length(stream.ready))
     result = copy(@view stream.ready[1:available])
-    available > 0 && deleteat!(stream.ready, 1:available)
+    deleteat!(stream.ready, 1:available)
     result
 end
 Base.read(stream::TailRead, ::Type{UInt8}) = isempty(bytes = read(stream, 1)) ? throw(EOFError()) : only(bytes)
@@ -203,7 +199,7 @@ Base.close(stream::TailRead) = (stream.closed = true; empty!(stream.pending); em
 function _slicestream(source::IO, range::ByteSlice)
     range.start < 0 || (range.stop !== nothing && range.stop < 0) ?
         TailRead(source, range, UInt8[], UInt8[], false, false, false) :
-        RangeRead(source, range.start, range.stop === nothing ? nothing : max(range.stop - range.start, 0), false, false)
+        RangeRead(source, range.start, range.stop === nothing ? nothing : max(range.stop - range.start, 0))
 end
 
 function readall(stream::IO)
@@ -219,15 +215,7 @@ end
 Base.read(stream::FileReadStream) = read(_readsource(stream))
 Base.read(stream::Union{RangeRead,TailRead}) = readall(stream)
 
-
-function materializebytes(source)
-    result = UInt8[]
-    for chunk in source
-        chunk isa AbstractVector{UInt8} || throw(ArgumentError("stream chunks must be bytes"))
-        append!(result, chunk)
-    end
-    result
-end
+materializebytes(source) = foldl(append!,source;init=UInt8[])
 materializebytes(source::AbstractVector{UInt8}) = copy(source)
 materializebytes(source::AbstractString) = Vector{UInt8}(codeunits(source))
 materializebytes(source::IO) = readall(source)

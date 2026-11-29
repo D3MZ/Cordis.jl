@@ -83,16 +83,21 @@ end
 
 function controlcounts(value)
     if value isa Expr
-        children = reduce(+, controlcounts.(value.args); init=zeros(Int, 5))
-        own = [value.head === :return, value.head === :try, value.head === :try && length(value.args) >= 3 && value.args[3] !== false, value.head === :if, value.head in (:for, :while)]
+        children = reduce(+, controlcounts.(value.args); init=zeros(Int, 17))
+        call = value.head === :call ? expressionname(first(value.args)) : ""
+        own = [value.head === :return, value.head === :try, value.head === :try && length(value.args) >= 3 && value.args[3] !== false,
+            value.head === :if, value.head in (:for, :while), value.head === :elseif, value.head === :(&&), value.head === :(||),
+            value.head === :break, value.head === :continue, call in ("throw", "Base.throw", "Core.throw"), call in ("rethrow", "Base.rethrow"),
+            value.head === :comparison, value.head === :filter, call in ("ifelse", "Base.ifelse", "Core.ifelse"),
+            call in ("error", "Base.error"), value.head === :macrocall && expressionname(first(value.args)) in ("@assert", "Base.@assert")]
         children + own
     else
-        zeros(Int, 5)
+        zeros(Int, 17)
     end
 end
 
 function controldepth(value)
-    value isa Expr ? Int(value.head in (:if, :for, :while, :try)) + maximum(controldepth.(value.args); init=0) : 0
+    value isa Expr ? Int(value.head in (:if, :elseif, :for, :while, :try, :(&&), :(||))) + maximum(controldepth.(value.args); init=0) : 0
 end
 
 fieldtargets(value) = String[]
@@ -115,6 +120,107 @@ function fieldwrites(value)
     end
 end
 
+argumenttypes(value) = Dict{String,String}()
+function argumenttypes(value::Expr)
+    if value.head === :(::) && length(value.args) == 2 && first(value.args) isa Symbol
+        Dict(string(first(value.args)) => string(last(value.args)))
+    elseif value.head === :call
+        merge(Dict{String,String}(), argumenttypes.(value.args[2:end])...)
+    elseif value.head in (:where, :kw, :(...), :(::))
+        argumenttypes(first(value.args))
+    elseif value.head in (:parameters, :tuple, :macrocall)
+        merge(Dict{String,String}(), argumenttypes.(value.args)...)
+    else
+        Dict{String,String}()
+    end
+end
+
+fieldpath(value::Symbol) = (; root=string(value), fields=String[])
+fieldpath(value) = nothing
+function fieldpath(value::Expr)
+    if value.head === :.
+        previous = fieldpath(first(value.args))
+        isnothing(previous) ? nothing : (; previous.root, fields=[previous.fields; expressionname(last(value.args))])
+    elseif value.head in (:ref, :(::))
+        fieldpath(first(value.args))
+    elseif value.head === :call && expressionname(first(value.args)) in ("getfield", "Core.getfield", "Base.getfield")
+        previous = fieldpath(value.args[2])
+        isnothing(previous) ? nothing : (; previous.root, fields=[previous.fields; expressionname(value.args[3])])
+    else
+        nothing
+    end
+end
+
+const MUTATING_OPERATIONS = Set(("push!", "pushfirst!", "pop!", "popfirst!", "delete!", "deleteat!", "empty!", "append!", "prepend!", "resize!",
+    "sizehint!", "filter!", "sort!", "sortperm!", "reverse!", "copyto!", "merge!", "union!", "intersect!", "setdiff!", "setindex!", "fill!", "replace!"))
+
+mutationtargets(value) = Any[]
+function mutationtargets(value::Expr)
+    if value.head in (:tuple, :parameters)
+        reduce(vcat, mutationtargets.(value.args); init=Any[])
+    else
+        path = fieldpath(value)
+        isnothing(path) || isempty(path.fields) ? Any[] : [path]
+    end
+end
+
+mutationrecords(value) = Any[]
+function mutationrecords(value::Expr)
+    own = Any[]
+    if value.head in (:(=), :+=, :-=, :*=, :/=, :(.=))
+        append!(own, [(; target..., operation=string(value.head)) for target in mutationtargets(first(value.args))])
+    elseif value.head === :call && length(value.args) >= 2
+        operation = last(split(expressionname(first(value.args)), '.'))
+        if operation in MUTATING_OPERATIONS
+            position = operation in ("filter!", "replace!") ? 3 : 2
+            length(value.args) >= position && append!(own, [(; target..., operation) for target in mutationtargets(value.args[position])])
+        elseif operation == "setfield!" && length(value.args) >= 4
+            append!(own, [(; target..., operation) for target in mutationtargets(Expr(:., value.args[2], value.args[3]))])
+        end
+    end
+    unique(reduce(vcat, mutationrecords.(value.args); init=own))
+end
+
+typerecords(value, file) = Any[]
+function typerecords(value::Expr, file)
+    if value.head === :struct
+        fields = Dict{String,String}()
+        for field in last(value.args).args
+            field isa Symbol && (fields[string(field)] = "Any")
+            field isa Expr && field.head === :(::) && (fields[expressionname(first(field.args))] = string(last(field.args)))
+        end
+        [(; name=expressionname(value.args[2]), file, feature=get(ARCHITECTURE_OWNERS, file, "Composition"), fields)]
+    else
+        reduce(vcat, (typerecords(child, file) for child in value.args); init=Any[])
+    end
+end
+
+const FIELD_OWNERS = Dict(("Fiber", field) => "Lifecycle" for field in ("uid", "state", "revision", "target", "epoch", "effects", "task", "error"))
+
+function fieldownership(record, mutation, types)
+    current = get(record.argument_types, mutation.root, "Any")
+    receiver = current
+    for field in mutation.fields
+        receiver = current
+        current = haskey(types, receiver) ? get(types[receiver].fields, field, "Any") : "Any"
+    end
+    field = last(mutation.fields)
+    known = haskey(types, receiver) && haskey(types[receiver].fields, field)
+    owner = known ? get(FIELD_OWNERS, (receiver, field), types[receiver].feature) : nothing
+    (; record.feature, record.file, record.line, definition=record.name, mutation.root, mutation.fields, mutation.operation,
+        receiver_type=receiver, owner, status=isnothing(owner) ? "unresolved" : owner == record.feature ? "owned" : "foreign")
+end
+
+function ownershiprecords(sources, records)
+    types = Dict(record.name => record for source in sources for record in typerecords(source.tree, source.file))
+    [fieldownership(record, mutation, types) for record in records for mutation in record.mutations]
+end
+
+function typeownership(sources)
+    [merge(record, (; owners=Dict(field => get(FIELD_OWNERS, (record.name, field), record.feature) for field in keys(record.fields))))
+        for source in sources for record in typerecords(source.tree, source.file)]
+end
+
 function definitionrecord(value, file, line)
     body = functionbody(value)
     name = expressionname(signature(value))
@@ -125,8 +231,12 @@ function definitionrecord(value, file, line)
        source_span=max(1, maximum(positions; init=line) - line + 1),
        explicit_returns=counts[1], try_blocks=counts[2], catch_blocks=counts[3],
        if_expressions=counts[4], loops=counts[5], control_depth=controldepth(body),
+       elseif_expressions=counts[6], short_circuit_and=counts[7], short_circuit_or=counts[8],
+       breaks=counts[9], continues=counts[10], throws=counts[11], rethrows=counts[12],
+       comparison_chains=counts[13], generator_filters=counts[14], eager_selections=counts[15],
+       error_calls=counts[16], assertions=counts[17],
        references=sort!(collect(setdiff(references(value), bound, Set((name,))))),
-       field_writes=fieldwrites(body))
+       field_writes=fieldwrites(body), argument_types=argumenttypes(signature(value)), mutations=mutationrecords(body))
 end
 
 function declarations(value, file, line=1)
@@ -221,24 +331,44 @@ end
 
 function architecturesnapshot(root)
     sources = parsedsource.(Ref(root), sourcepaths(root))
+    counts = reduce(+, (controlcounts(source.tree) for source in sources); init=zeros(Int, 17))
     records = reduce(vcat, getproperty.(sources, :records); init=Any[])
     public = union(Set{String}(), getproperty.(sources, :public)...)
     edges = dependencyrecords(sources, records, public)
+    ownership = ownershiprecords(sources, records)
+    foreign = filter(record -> record.status == "foreign", ownership)
+    for record in foreign
+        providerfile = first(feature.files[1] for feature in ARCHITECTURE_CONFIG.features if feature.name == record.owner)
+        push!(edges, (; consumer=record.feature, provider=record.owner, symbol=record.receiver_type * "." * last(record.fields),
+            record.file, record.line, record.definition, provider_file=String(providerfile), contract=false))
+    end
     features = [String(feature.name) for feature in ARCHITECTURE_CONFIG.features if any(source -> source.file in feature.files, sources)]
+    ownershipmatrix = adjacency(features, [(; consumer=record.feature, provider=record.owner) for record in ownership if record.status != "unresolved"])
     private = filter(edge -> !edge.contract, edges)
     matrix = adjacency(features, edges)
     private_matrix = adjacency(features, private)
     ordering = dependencyorder(matrix .> 0)
     unmapped = [source.file for source in sources if !haskey(ARCHITECTURE_OWNERS, source.file) && !(source.file in ARCHITECTURE_ENTRYPOINTS)]
-    summary = (; files=length(sources), named_methods=length(records), explicit_returns=sum(record -> record.explicit_returns, records; init=0),
-        try_blocks=sum(record -> record.try_blocks, records; init=0), catch_blocks=sum(record -> record.catch_blocks, records; init=0),
+    summary = (; files=length(sources), named_methods=length(records), explicit_returns=counts[1],
+        try_blocks=counts[2], catch_blocks=counts[3], if_expressions=counts[4], loops=counts[5], elseif_expressions=counts[6],
+        short_circuit_and=counts[7], short_circuit_or=counts[8], breaks=counts[9], continues=counts[10], throws=counts[11], rethrows=counts[12],
+        comparison_chains=counts[13], generator_filters=counts[14], eager_selections=counts[15], error_calls=counts[16], assertions=counts[17],
+        field_mutations=length(ownership), owned_field_mutations=count(record -> record.status == "owned", ownership),
+        foreign_field_mutations=length(foreign), unresolved_field_mutations=count(record -> record.status == "unresolved", ownership),
         maximum_source_span=maximum(record -> record.source_span, records; init=0),
         maximum_control_depth=maximum(record -> record.control_depth, records; init=0),
         private_cross_feature_references=length(private), declared_cross_feature_references=length(edges)-length(private))
     (; summary, features, order=ordering.order, blocks=ordering.blocks, unmapped_files=unmapped,
        dependency_matrix=[collect(matrix[row, :]) for row in axes(matrix, 1)],
        private_matrix=[collect(private_matrix[row, :]) for row in axes(private_matrix, 1)],
-       public_contracts=sort!(collect(public)), private_references=private, dependencies=edges, definitions=records)
+       ownership_matrix=[collect(ownershipmatrix[row, :]) for row in axes(ownershipmatrix, 1)],
+       ownership_coverage=[(; feature, owned=count(record -> record.feature == feature && record.status == "owned", ownership),
+            foreign=count(record -> record.feature == feature && record.status == "foreign", ownership),
+            unresolved=count(record -> record.feature == feature && record.status == "unresolved", ownership)) for feature in features],
+       public_contracts=sort!(collect(public)), private_references=private, dependencies=edges, definitions=records,
+       field_ownership=ownership, foreign_field_mutations=foreign,
+       type_ownership=typeownership(sources),
+       field_owner_contracts=[(; type=key[1], field=key[2], owner) for (key, owner) in sort!(collect(FIELD_OWNERS); by=first)])
 end
 
 function sourcerevision(root)
@@ -255,16 +385,34 @@ function writearchitecture(path, report)
     end
 end
 
+function verifyauditor()
+    expression = Meta.parse("function probe(value); if value > 0; true && false; elseif value < 0; true || false; else; value ? 1 : 2; end; while false; break; continue; end; throw(value); rethrow(); error(value); @assert value; end")
+    counts = controlcounts(expression)
+    @assert counts[[4, 5, 6, 7, 8, 9, 10, 11, 12]] == [2, 1, 1, 1, 1, 1, 1, 1, 1]
+    @assert counts[16:17] == [1, 1]
+    record = definitionrecord(Meta.parse("function mutate(value::Foreign); value.count += 1; push!(value.items, 1); end"), "src/effects.jl", 1)
+    foreign = (; name="Foreign", file="src/events.jl", feature="Events", fields=Dict("count" => "Int", "items" => "Vector{Int}"))
+    writes = map(mutation -> fieldownership(record, mutation, Dict("Foreign" => foreign)), record.mutations)
+    @assert length(writes) == 2
+    @assert all(write -> write.status == "foreign" && write.owner == "Events", writes)
+    nothing
+end
+
 function main()
-    baseline = get(ENV, "CORDIS_BASELINE_REFERENCE", joinpath(@__DIR__, ".reference", "baseline"))
+    verifyauditor()
+    baseline = get(ENV, "CORDIS_BASELINE_REFERENCE", nothing)
     output = get(ENV, "CORDIS_ARCHITECTURE_RESULTS", joinpath(@__DIR__, "results", "architecture.json"))
-    before = architecturesnapshot(baseline)
     after = architecturesnapshot(ARCHITECTURE_ROOT)
     revision = sourcerevision(ARCHITECTURE_ROOT)
-    report = (; schema_version=1, source_revision=revision, baseline_revision=sourcerevision(baseline), generated_at=string(now(UTC)) * "Z",
-        methodology=String(ARCHITECTURE_CONFIG.methodology), before, after)
+    report = (; schema_version=2, source_revision=revision, generated_at=string(now(UTC)) * "Z",
+        methodology=String(ARCHITECTURE_CONFIG.methodology),
+        ownership_scope="Direct field assignments and selected Base container mutations; concrete argument annotations resolve receivers through declared field types. Unresolved receivers, alias mutation, and callback effects are not proven. Field-owner overrides remain explicit.", after)
+    if !isnothing(baseline)
+        report = merge(report, (; baseline_revision=sourcerevision(baseline), before=architecturesnapshot(baseline)))
+    end
     writearchitecture(output, report)
-    println(JSON3.write((; before=before.summary, after=after.summary)))
+    println(JSON3.write(after.summary))
+    isempty(after.unmapped_files) && isempty(after.private_references) && isempty(after.foreign_field_mutations) || exit(1)
 end
 
 main()

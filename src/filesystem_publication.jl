@@ -1,12 +1,10 @@
 export atomicwrite, FilePublicationConflict
 
-"The source changed after it was read and before a replacement could be published."
 struct FilePublicationConflict <: Exception
     path::String
 end
 Base.showerror(io::IO, error::FilePublicationConflict) = print(io, "write at ", error.path, ": source changed before publication")
 
-"Publish a native file through a temporary sibling, preserving mode and an optional source expectation."
 function atomicwrite(path::AbstractString, data; expected=nothing, mode=nothing)
     directory = dirname(abspath(path))
     mkpath(directory)

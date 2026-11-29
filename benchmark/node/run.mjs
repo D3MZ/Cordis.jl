@@ -65,9 +65,6 @@ for (const feature of inventory.features) {
       else if (validateOnly) row={status:'verified',observation,expected};
       else {
         const bench=new Bench({time:seconds*1000,iterations:samples,warmupTime:Math.min(50,seconds*200),warmupIterations:2,retainSamples:true,subtractTimerOverhead:false});
-        // Tinybench's automatic detection invokes ordinary functions without
-        // awaiting their returned promise. Reuse the completed observation to
-        // select the timing mode so owned lifecycle operations never overlap.
         bench.add(id,scenario.run,{async:asynchronous});
         await bench.run();
         const result=bench.tasks[0].result;

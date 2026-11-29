@@ -10,7 +10,6 @@ struct SupervisorState
 end
 SupervisorState() = SupervisorState(false, false, nothing, 0.0, 0)
 
-"Pure daemon transition: state × event × time → state × actions."
 supervisorevent(state::SupervisorState, event::Symbol; body=nothing, now=0.0, autorestart=false, timeout=0.0) =
     supervisortransition(state, Val(event), (; body, now, autorestart, timeout))
 supervisortransition(state, ::Val{:start}, event) =
@@ -28,7 +27,6 @@ function supervisortransition(state, ::Val{:close}, event)
     terminal = !state.started || state.exiting || code in (0, 52) || signal != 0 || code != 51 && !event.autorestart
     terminal ? (state, (:stop,)) : (SupervisorState(false, false, state.shared, 0.0, state.restarts + 1), (:restart,))
 end
-supervisortransition(state, ::Val{event}, options) where event = throw(ArgumentError("unknown supervisor event: $event"))
 
 mutable struct Supervisor
     command::Cmd
@@ -96,7 +94,7 @@ function supervisorchild!(supervisor, onmessage)
         body=(process.exitcode, process.termsignal), autorestart=supervisor.autorestart)
     :stop in actions
 end
-"Supervise newline-delimited JSON workers; restart decisions are pure transitions."
+
 function supervise!(supervisor::Supervisor; onmessage=identity)
     runtask() do
         while !supervisor.stopped
@@ -236,7 +234,7 @@ function WorkerSignal(worker::WorkerHost,signal::Integer)
 end
 function unblockworkersignal(signal)
     if Sys.isunix()
-        # Only the dedicated worker gives its event-loop thread this libuv signal.
+
         mask = zeros(UInt64, 128)
         ccall(:sigemptyset, Cint, (Ptr{Cvoid},), mask)
         ccall(:sigaddset, Cint, (Ptr{Cvoid}, Cint), mask, signal)
@@ -303,7 +301,7 @@ function finishworker!(worker, reason)
     invokecallback(worker.exit, code)
     code
 end
-"Bound cleanup of a worker requested to exit or disconnected from its supervisor."
+
 function workerexit!(worker::WorkerHost, reason="SIGTERM")
     if !worker.exiting
         worker.exiting = true

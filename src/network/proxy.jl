@@ -3,18 +3,17 @@ const _reservedrequest = union(_hopheaders,Set(("host","expect")))
 const _reservedwebsocket = union(_reservedrequest,Set(("sec-websocket-key","sec-websocket-version","sec-websocket-extensions","sec-websocket-accept","content-length")))
 const _reservedresponse = union(_hopheaders,Set(("content-encoding","content-length")))
 function _blockedheaders(incoming,reserved)
-    union(reserved,Set(lowercase(strip(field)) for field in split(get(incoming,"connection",""),',')))
+    union(reserved,(lowercase(strip(field)) for field in eachsplit(get(incoming,"connection",""),',')))
 end
 function _headermapping(mapping,isolateOrigin)
     mapping = httpheaders(mapping)
-    names = Set(keys(mapping)) ∪ Set(values(mapping))
+    names = keys(mapping) ∪ values(mapping)
     isdisjoint(names,_reservedrequest) || throw(ArgumentError("reserved proxy header in mapping"))
     !isolateOrigin || "cookie" ∉ values(mapping) || throw(ArgumentError("isolateOrigin filters the incoming Cookie header"))
     all(name->occursin(r"^[!#$%&'*+.^_\x60|~\w-]+$",name),names) || throw(ArgumentError("invalid header name"))
     mapping
 end
 
-"Owned header policy; mapping and rename sets are constructed once and only read during requests."
 struct ProxyHeaderPlan
     mapping::Dict{String,String}
     renamed::Set{String}
@@ -22,7 +21,7 @@ struct ProxyHeaderPlan
 end
 function ProxyHeaderPlan(mapping,isolateorigin::Bool)
     owned = _headermapping(mapping,isolateorigin)
-    ProxyHeaderPlan(owned,Set(keys(owned)) ∪ Set(values(owned)),isolateorigin)
+    ProxyHeaderPlan(owned,keys(owned) ∪ values(owned),isolateorigin)
 end
 
 function forwardheaders(incoming,mapping=nothing;isolateOrigin=false,websocket=false)

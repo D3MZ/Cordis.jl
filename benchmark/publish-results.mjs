@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const allowedEvents = new Set(['push', 'workflow_dispatch']);
-const files = ['README.md', 'benchmark/results/latest.json', 'benchmark/results/report.md', 'benchmark/results/architecture.svg'];
+const files = ['README.md', 'benchmark/results/latest.json', 'benchmark/results/architecture.svg', 'benchmark/results/axioms.svg'];
 const gitEnvironment = { ...process.env };
 if (process.env.GITHUB_TOKEN) {
   const host = new URL(process.env.GITHUB_SERVER_URL ?? 'https://github.com').host;
@@ -21,7 +21,7 @@ async function main() {
   const source = process.env.GITHUB_SHA;
   if (!/^[a-f0-9]{40}$/.test(source ?? '')) throw new Error('GITHUB_SHA is missing or malformed');
   const report = JSON.parse(await readFile(resolve(repositoryRoot, files[1]), 'utf8'));
-  if (report.source_revision !== source || !report.readme_updated || report.counts?.total !== 180) throw new Error('Generated results do not describe this source commit and complete feature inventory');
+  if (report.source_revision !== source || report.counts?.total !== 180) throw new Error('Generated results do not describe this source commit and complete feature inventory');
   if (!['passed', 'failed'].includes(report.status)) throw new Error('Generated report has an invalid status');
   if (git('rev-parse', 'HEAD') !== source) return skip('checkout no longer points at the benchmarked source commit');
   git('fetch', '--no-tags', 'origin', 'main:refs/remotes/origin/main');
@@ -32,12 +32,11 @@ async function main() {
   if (staged.some(filename => !files.includes(filename))) throw new Error('Refusing to include unrelated staged files in the benchmark report commit');
   if (!staged.length) return skip('generated report is unchanged');
   git('-c', 'user.name=github-actions[bot]', '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',
-    'commit', '-m', `docs: record benchmarks for ${source.slice(0, 12)} [skip ci]`);
+    'commit', '-m', `bench: record upstream comparisons for ${source.slice(0, 12)} [skip ci]`);
   try {
     git('push', 'origin', 'HEAD:refs/heads/main');
     console.log(`Published benchmark report for ${source}.`);
   } catch (error) {
-    // A concurrent source push wins; do not rebase a report onto unmeasured code.
     git('fetch', '--no-tags', 'origin', 'main:refs/remotes/origin/main');
     if (git('rev-parse', 'refs/remotes/origin/main') !== source) return skip('origin/main changed before the normal fast-forward push');
     throw error;

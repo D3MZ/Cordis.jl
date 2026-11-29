@@ -1,4 +1,4 @@
-# Ordered choice: the first matching signature owns the decoder, including a recognized unknown subtype.
+
 const MIME_SHORT_RULES = (
     MIME_EARLY...,
     MimeRule(probe -> mimematch(probe.sample, "%!"), mimepostscript),

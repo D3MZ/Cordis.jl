@@ -1,8 +1,6 @@
 export applyoverlay, routejournal, reducejournal, JournalRecord, EntryJournal
 public entryids, configurationchildren, configurationpath, applyjournal, provenance, freshentryid, rebasejournal!
 
-# Journal reduction is composition of edits. A create followed by a remove is
-# the identity; later fields override earlier fields, independently of placement.
 struct JournalRecord
     kind::Symbol
     created::Bool
@@ -21,16 +19,13 @@ EntryJournal() = EntryJournal(String[], Dict{String,JournalRecord}())
 Base.length(journal::EntryJournal) = length(journal.records)
 Base.isempty(journal::EntryJournal) = isempty(journal.records)
 Base.iterate(journal::EntryJournal, state=1) = state > length(journal.order) ? nothing : (journal.order[state] => journal.records[journal.order[state]], state + 1)
-function journalcomposition(older, newer)
-    if isnothing(older)
-        newer
-    elseif newer.kind === :remove
-        older.created ? nothing : newer
+journalcomposition(::Nothing, newer) = newer
+function journalcomposition(older::JournalRecord, newer)
+    if newer.kind === :remove
+        ifelse(older.created, nothing, newer)
     else
-        placed = !ismissing(newer.parent)
-        JournalRecord(:upsert, older.kind !== :remove && older.created,
-            placed ? newer.parent : older.parent, placed ? newer.position : older.position,
-            merge(older.changes, newer.changes))
+        JournalRecord(:upsert, (older.kind !== :remove) & older.created, coalesce(newer.parent, older.parent),
+            ifelse(ismissing(newer.parent), older.position, newer.position), merge(older.changes, newer.changes))
     end
 end
 function Base.push!(journal::EntryJournal, change::Pair)
@@ -64,8 +59,18 @@ function _flatentries(data, parent=nothing, result=Dict{String,Any}())
     end
     result
 end
+function configurationentry(data, id, parent=nothing)
+    found = nothing
+    for (position, options) in enumerate(data)
+        name = get(options, "id", nothing)
+        found = !isnothing(name) && String(name) == id ? (; parent, position, options, list=data) : found
+        nested = configurationentry(configurationchildren(options), id, name)
+        found = ifelse(isnothing(nested), found, nested)
+    end
+    found
+end
 function _detach!(data, id)
-    found = get(_flatentries(data), id, nothing)
+    found = configurationentry(data, id)
     if isnothing(found)
         nothing
     else
@@ -77,8 +82,8 @@ function placementlist(data, parent)
     if isnothing(parent)
         data
     else
-        found = get(_flatentries(data), parent, nothing)
-        isnothing(found) || !get(found.options, "group", false) ? nothing : get!(found.options, "config", Any[])
+        found = configurationentry(data, parent)
+        isnothing(found) || !get(found.options, "group", false) ? nothing : get!(Vector{Any}, found.options, "config")
     end
 end
 function _place!(data, options, parent, position)
@@ -93,7 +98,7 @@ function _applychanges!(options, changes)
     options
 end
 function applyrecord!(data, id, record, ::Val{:upsert})
-    found = get(_flatentries(data), id, nothing)
+    found = configurationentry(data, id)
     if isnothing(found)
         options = _applychanges!(Dict{String,Any}("id" => id), record.changes)
         _place!(data, options, ismissing(record.parent) ? nothing : record.parent, record.position)
@@ -115,7 +120,6 @@ end
 const _fileowner = (:file, 0, "")
 _entryowner(overlay, id) = get(overlay.owners, id, _fileowner)
 _keyowner(overlay, id, key) = get(overlay.keyowners, (id, String(key)), _entryowner(overlay, id))
-"Choose the least fresh counter value in an explicit ID namespace."
 function freshentryid(counter::Integer, used, prefix)
     following = counter + 1
     id = prefix * string(following; base=16)
@@ -156,7 +160,7 @@ function mountoverlay!(state, list, owner)
     end
 end
 function unmountoverlay!(state, list)
-    ids = keys(configurationindex(list))
+    ids = entryids(list)
     foreach(id -> (delete!(state.index, id); delete!(state.owners, id)), ids)
     filter!(pair -> first(first(pair)) ∉ ids, state.keyowners)
 end
@@ -177,7 +181,7 @@ applypatch!(state, patch, target, position, ::Val{:mismatch}) = push!(state.diag
 function applypatch!(state, patch, target, position, ::Val{:insert})
     _ensureids!(patch["insert"], state.used, state.counter)
     inserted = deepcopy(patch["insert"])
-    list = isnothing(target) ? state.data : get!(target, "config", Any[])
+    list = isnothing(target) ? state.data : get!(Vector{Any}, target, "config")
     list isa AbstractVector || (target["config"] = list = Any[])
     append!(list, inserted)
     mountoverlay!(state, inserted, (:embedded, position, "insert"))
@@ -195,8 +199,7 @@ function applypatch!(state, patch, target, position, ::Val{:update})
     end
     replacing && mountoverlay!(state, configurationchildren(target), (:embedded, position, "config"))
 end
-"Apply ordered overlays to a fresh value and retain entry and field provenance."
-function applyoverlay(data, patches=Any[])
+function applyoverlay(data, patches=())
     result, normalized = deepcopy(data), deepcopy(Any[patches...])
     index = configurationindex(result)
     state = OverlayState(result, normalized, Dict{String,Any}(id => _fileowner for id in keys(index)),
@@ -230,8 +233,8 @@ function journalchildren(routing, parent)
         value = get(routing.patches[owner[2]], "config", nothing)
         value isa AbstractVector ? value : nothing
     else
-        found = get(_flatentries(journalcontainer(routing, owner).list), parent, nothing)
-        isnothing(found) ? nothing : get!(found.options, "config", Any[])
+        found = configurationentry(journalcontainer(routing, owner).list, parent)
+        isnothing(found) ? nothing : get!(Vector{Any}, found.options, "config")
     end
 end
 function placejournal!(routing, options, parent, position)
@@ -266,14 +269,13 @@ function routerecord!(routing, id, record, current, storage, ::Val{:change})
         ismissing(value) ? delete!(destination, key) : (destination[key] = deepcopy(value))
     end
 end
-"Route journal operations through file or patch ownership, without mutating inputs."
 function routejournal(data, patches, journal)
     data = deepcopy(data)
     overlay = applyoverlay(data, patches)
     routing = JournalRouting(data, overlay.patches, overlay, copy(overlay.diagnostics))
     for (id, record) in journal
         storage = journalcontainer(routing, _entryowner(routing.overlay, id))
-        current = get(_flatentries(storage.list), id, nothing)
+        current = configurationentry(storage.list, id)
         action = routeaction(record, current, storage)
         routerecord!(routing, id, record, current, storage, Val(action))
         if action !== :change
@@ -285,8 +287,14 @@ function routejournal(data, patches, journal)
 end
 
 Base.get(journal::EntryJournal, id, default) = get(journal.records, string(id), default)
-entryids(data) = Set(keys(configurationindex(data)))
-"Resolve entry or field provenance in an overlay value."
+function entryids(data, result=Set{String}())
+    for options in data
+        id = get(options, "id", nothing)
+        isnothing(id) || push!(result, String(id))
+        entryids(configurationchildren(options), result)
+    end
+    result
+end
 provenance(overlay, id, path=()) = isempty(path) ? _entryowner(overlay, id) : _keyowner(overlay, id, first(path))
 
 function configurationpath(data, id, prefix=())
@@ -299,10 +307,6 @@ function configurationpath(data, id, prefix=())
     end
     found
 end
-function _deletejournal!(journal,id)
-    delete!(journal.records,id)
-    filter!(!=(id),journal.order)
-end
 function journalconflicts(record, old, new, overlay, id)
     changes = Dict{String,Any}(key => value for (key, value) in record.changes if
         first(_keyowner(overlay, id, key)) !== :file ||
@@ -311,7 +315,7 @@ function journalconflicts(record, old, new, overlay, id)
     displaced = !ismissing(record.parent) && !isnothing(old) && new.parent != old.parent && new.parent != record.parent
     parent = displaced ? missing : record.parent
     transferred = !ismissing(parent) && parent != new.parent
-    isempty(changes) && !transferred ? nothing : JournalRecord(:upsert; created=false, parent, position=record.position, changes)
+    isempty(changes) && !transferred ? nothing : JournalRecord(:upsert, false, parent, record.position, changes)
 end
 function reconciledrecord(record, old, new, overlay, id)
     if first(_entryowner(overlay, id)) !== :file
@@ -324,14 +328,14 @@ function reconciledrecord(record, old, new, overlay, id)
         journalconflicts(record, old, new, overlay, id)
     end
 end
-"Rebase pending edits against a changed source; conflicting external fields supersede local edits."
-function rebasejournal!(journal::EntryJournal, base, fresh; patches=Any[])
+function rebasejournal!(journal::EntryJournal, base, fresh; patches=())
     previous, following = _flatentries(base), _flatentries(fresh)
     overlay = applyoverlay(fresh, patches)
-    for (id, record) in collect(journal)
+    for (id, record) in journal.records
         updated = reconciledrecord(record, get(previous, id, nothing), get(following, id, nothing), overlay, id)
-        isnothing(updated) ? _deletejournal!(journal, id) : (journal.records[id] = updated)
+        isnothing(updated) ? delete!(journal.records, id) : (journal.records[id] = updated)
     end
+    filter!(in(keys(journal.records)), journal.order)
     journal
 end
 

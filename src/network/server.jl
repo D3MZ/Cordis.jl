@@ -1,6 +1,5 @@
 public RouteScope, routescope, routeurl
 
-"Request body is consumed once; the path retains the encoded bytes sent by the peer."
 mutable struct ServerRequest
     url::String
     method::String
@@ -51,7 +50,6 @@ function accepts(request::ServerRequest,types...)
     acceptedmedia(sort!(ranges;by=last,rev=true),types)
 end
 
-"Response with explicit claim state. Inspection materializes a replayable body."
 mutable struct ServerResponse
     status::Int
     reason::String
@@ -171,7 +169,6 @@ mutable struct Route
     active::Bool
 end
 
-"An immutable registration policy shared by related HTTP and WebSocket routes."
 struct RouteScope{R}
     prefix::String
     overrides::R
@@ -190,7 +187,7 @@ function routeoptions(scope,method,path,options,websocket)
     selected=path isa AbstractString && !websocket ? routeoverride(scope,uppercase(method)*" "*path) : nothing
     merge(httpoptions(options),httpoptions(selected))
 end
-"Remove a registration scope's path prefix while retaining encoded path and query bytes."
+
 routeurl(scope::RouteScope,url) = chop(string(url);head=length(scope.prefix),tail=0)
 function _routepattern(path::AbstractString)
     keys = String[]

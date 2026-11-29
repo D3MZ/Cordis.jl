@@ -1,6 +1,5 @@
 using Cordis, BenchmarkTools, JSON3, Statistics, Dates
 
-"A concrete callable measured after service resolution and binding."
 struct KernelAffine{T}
     context::Context
     scale::T
@@ -26,12 +25,60 @@ function kernelmeasurement(benchmark,observation)
     )
 end
 
+notificationcomponent(key,index) = Component((context,config) -> Returns(index); inject=(key,))
+function notificationcount(context,calls)
+    calls[] = 0
+    notify!(context,:target)
+    calls[]
+end
+function notificationkernel(size,dense,seconds,samples)
+    context = Context()
+    calls = Ref(0)
+    try
+        provide(context,:target,41;check=() -> (calls[] += 1; false))
+        target = use(context,notificationcomponent(:target,0))
+        keys = dense ? fill(:target,size) : [Symbol("unrelated_",index) for index in 1:size]
+        fibers = [use(context,notificationcomponent(key,index)) for (index,key) in enumerate(keys)]
+        wait(target)
+        foreach(wait,fibers)
+        Cordis.lifecycle(target).state === :pending && all(fiber -> Cordis.lifecycle(fiber).state === :pending,fibers) || error("notification fixture is not pending")
+        expected = 1 + dense * size
+        observed = notificationcount(context,calls)
+        observed == expected || error("notification observation differs")
+        benchmark = @benchmarkable notificationcount($context,$calls) evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        measurement = kernelmeasurement(benchmark,observed)
+        notificationcount(context,calls) == expected || error("notification observation changed")
+        measurement["allocation_policy"] = "owned dependency snapshot"
+        measurement
+    finally
+        wait(dispose(context))
+    end
+end
+
 function main()
     seconds = parse(Float64,get(ENV,"CORDIS_BENCH_SECONDS","0.15"))
     samples = parse(Int,get(ENV,"CORDIS_KERNEL_SAMPLES","1000"))
     context = Context()
     observations = Dict{String,Any}()
     try
+        empty_dispatch = @benchmarkable emit($context,:unregistered) evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        observations["empty_event_dispatch"] = kernelmeasurement(empty_dispatch,emit(context,:unregistered))
+
+        provide(context,"scalar",42)
+        lookup = @benchmarkable service($context,"scalar") evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        observations["service_lookup"] = kernelmeasurement(lookup,service(context,"scalar"))
+        fiber = use(context,Component(Returns(nothing);inject=("scalar",)))
+        wait(fiber)
+        epoch = @benchmarkable Cordis.dependencyepoch($fiber,$fiber.revision) evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        observations["dependency_epoch"] = kernelmeasurement(epoch,Cordis.dependencyepoch(fiber,fiber.revision) === fiber.target)
+
+        stream = Cordis.OwnedRead(UInt8[42])
+        scalar_read = @benchmarkable begin
+            seek($stream,0)
+            read($stream,UInt8)
+        end evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        observations["owned_byte_read"] = kernelmeasurement(scalar_read,Int(read(stream,UInt8)))
+
         input = Ref(1)
         received = Ref(0)
         on(context,:message,value->(received[]=value))
@@ -60,6 +107,13 @@ function main()
     finally
         wait(dispose(context))
     end
+    zeroallocation = ("empty_event_dispatch","service_lookup","dependency_epoch","owned_byte_read","bound_callable")
+    for (name,measurement) in observations
+        measurement["allocation_policy"] = name in zeroallocation ? "zero" : "dynamic callback or scoped view"
+    end
+    for (name,size,dense) in (("notify-sparse-8",8,false),("notify-sparse-256",256,false),("notify-sparse-1024",1024,false),("notify-dense-256",256,true))
+        observations[name] = notificationkernel(size,dense,seconds,samples)
+    end
     root = dirname(@__DIR__)
     revision = strip(read(Cmd(Cmd(["git","rev-parse","HEAD"]);dir=root),String))
     changed = read(Cmd(Cmd(["git","status","--porcelain","--untracked-files=normal","--","src","benchmark","Project.toml","Manifest.toml",".github",".gitignore",":(exclude)benchmark/results"]);dir=root),String)
@@ -83,6 +137,7 @@ function main()
     for (name,measurement) in sort!(collect(observations);by=first)
         println(name," median_ns=",measurement["median_ns"]," allocation_bytes=",measurement["allocation_bytes"]," allocations=",measurement["allocations"])
     end
+    all(name -> observations[name]["allocation_bytes"] == 0 && observations[name]["allocations"] == 0,zeroallocation) || error("stable kernels allocated")
 end
 
 main()

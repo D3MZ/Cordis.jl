@@ -1,4 +1,3 @@
-"""A read-only snapshot of a component's expanded environment."""
 struct EnvironmentSnapshot <: AbstractDict{String,String}
     values::Dict{String,String}
 end
@@ -52,16 +51,14 @@ function environmentvalue(value, parsed, process, ancestors)
     replace(expanded, "\\\$" => "\$")
 end
 
-"Pure recursive substitution; process values dominate file values, and a cycle contributes the empty string."
 function expandenvironment(parsed::AbstractDict, process::AbstractDict=ENV)
     ancestry = Base.ImmutableDict{String,Nothing}()
     expanded = Dict{String,String}(String(key) => environmentvariable(parsed, process, String(key), ancestry) for key in keys(parsed))
-    merge!(expanded, Dict{String,String}(String(key) => String(value) for (key, value) in process))
+    foldl(push!, (String(key) => String(value) for (key,value) in process); init=expanded)
 end
 
 const _environmentlock = ReentrantLock()
 
-"The filesystem boundary distinguishes an absent optional dotenv file from a failed read."
 function readdotenv(source)
     try
         parsedotenv(read(source, String))
@@ -73,9 +70,8 @@ end
 
 function installenvironment!(names, values)
     lock(_environmentlock) do
-        changed = filter(key -> get(ENV, key, nothing) != values[key], collect(names))
-        previous = Dict(key => get(ENV, key, nothing) for key in changed)
-        foreach(key -> ENV[key] = values[key], changed)
+        previous = Dict(key => get(ENV, key, nothing) for key in names if get(ENV, key, nothing) != values[key])
+        foreach(key -> ENV[key] = values[key], keys(previous))
         previous
     end
 end
@@ -85,7 +81,7 @@ restoreenvironment!(key, value::AbstractString) = ENV[key] = value
 
 function restoreenvironment!(previous::AbstractDict, values::AbstractDict)
     lock(_environmentlock) do
-        unchanged = filter(key -> get(ENV, key, nothing) == values[key], collect(keys(previous)))
+        unchanged = Iterators.filter(key -> get(ENV, key, nothing) == values[key], keys(previous))
         foreach(key -> restoreenvironment!(key, previous[key]), unchanged)
     end
     nothing

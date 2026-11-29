@@ -5,7 +5,6 @@ import URIs
 public ishierarchical, decodename, directorylocation, resolvepath, containslocation,
        slicerange, fsinitialize!, matchversion, sameidentity, EntryRef
 
-"""Provider-independent filesystem error. Codes are the symbols used by Cordis."""
 struct FsError <: Exception
     code::Symbol
     location::Union{Nothing,String}
@@ -17,7 +16,6 @@ FsError(code::Symbol, location=nothing, message=String(code); cause=nothing) =
 Base.showerror(io::IO, error::FsError) = print(io, error.code, ": ", error.message,
     error.location === nothing ? "" : " (" * error.location * ")")
 
-"""An absolute URI naming a filesystem location; construction does no I/O."""
 struct Location
     uri::URIs.URI
     url::String
@@ -42,7 +40,7 @@ function _location(uri::URIs.URI)
     if ishierarchical(location)
         (!isempty(uri.query) || !isempty(uri.fragment) || (endswith(string(uri), '?') || endswith(string(uri), '#'))) &&
             throw(FsError(:InvalidPath, location, "locations cannot contain a query or fragment"))
-        for segment in split(uri.path, '/')
+        for segment in eachsplit(uri.path, '/')
             occursin(r"%2f"i, segment) && throw(FsError(:InvalidPath, location, "encoded separators are not names"))
             decodename(segment, location)
         end
@@ -90,8 +88,9 @@ function pathreference(path,scheme)
     normalized=replace(String(path),'\\'=>'/')
     prefix,remainder=pathorigin(match(r"^//([^/]+)",normalized),normalized,scheme)
     names=split(remainder,'/';keepempty=true)
-    encoded=map(_encodename,filter(name->name ∉ ("","."),names))
-    trailing=!isempty(encoded) && last(names) ∈ ("",".","..") ? "/" : ""
+    included=Iterators.filter(name->name ∉ ("","."),names)
+    encoded=(_encodename(name) for name in included)
+    trailing=!isempty(included) && last(names) ∈ ("",".","..") ? "/" : ""
     prefix*join(encoded,'/')*trailing
 end
 function relativefilesystempath(path,base)
@@ -117,7 +116,6 @@ end
 resolvepath(location::Location, base) = location
 resolvepath(uri::URIs.URI, base) = _location(uri)
 
-"""Provider promises, selected at the I/O boundary rather than in composition code."""
 Base.@kwdef struct FsCapabilities
     range::Symbol = :none
     atomic::Bool = false
@@ -246,7 +244,6 @@ mutable struct MountListener{F}
     callback::F
     active::Bool
 end
-"Subscribe to completed mount changes; callbacks run outside the registry lock."
 function onmountchange(callback,fs::FileSystem)
     listener=MountListener(callback,true)
     lock(fs.state) do state
@@ -309,7 +306,7 @@ file(fs::FileSystem, path) = FileRef(fs, resolve(fs, path), (), false)
 directory(fs::FileSystem, path=".") = DirRef(fs, directorylocation(resolve(fs, path)))
 file(ref::DirRef, path) = FileRef(ref.fs, resolve(ref.fs, path, ref.url), (), false)
 directory(ref::DirRef, path=".") = DirRef(ref.fs, directorylocation(resolve(ref.fs, path, ref.url)))
-entryname(ref::EntryRef) = decodename(last(split(rstrip(ref.url.uri.path, '/'), '/')), ref.url)
+entryname(ref::EntryRef) = decodename(last(rsplit(rstrip(ref.url.uri.path, '/'), '/';limit=2)), ref.url)
 entryjson(ref::EntryRef) = (url=string(ref.url), name=entryname(ref))
 entryjson(ref::DirEntryRef) = (url=string(ref.url), name=entryname(ref), type=String(ref.type))
 file(ref::DirEntryRef{DirRef},path) = file(ref.reference,path)
@@ -335,7 +332,6 @@ function slicerange(slices, size::Int)
         (start + lower, start + upper)
     end
 end
-"The clamped half-open interval selected by one signed byte range."
 function slicerange(start,stop,size::Int)
     lower=_bound(Int(start),size)
     lower,max(lower,_bound(stop===nothing ? nothing : Int(stop),size))

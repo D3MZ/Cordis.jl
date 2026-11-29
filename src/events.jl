@@ -32,8 +32,6 @@ Base.showerror(io::IO,error::EventFailures) = print(io,"one or more listeners of
 isbailed(value) = value !== nothing && value !== false
 islive(hook) = !hook.removed
 
-# Selection is separate from invocation. Published hook vectors are snapshots;
-# each snapshot still observes removal tokens when its next listener is reached.
 eventpredicate(thisarg,filter) = filter
 eventpredicate(thisarg::Context,::Nothing) = metadata(thisarg,:filter,nothing)
 selecthooks(hooks,::Nothing) = hooks
@@ -120,10 +118,14 @@ eventresults(hooks,args,thisarg) = (_invokehook(hook,args...;thisarg) for hook i
 firstevent(::Nothing) = nothing
 firstevent(item::Tuple) = first(item)
 firstbailed(values) = firstevent(iterate(Iterators.filter(isbailed,values)))
+function emithook(callback::F,context,thisarg,arguments...) where F
+    invokecontextual(callback,thisarg,map(Base.Fix2(scoped,context),arguments))
+    nothing
+end
 function emit(context::Context,name,args...;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,:emit,name,args,thisarg)
-    for hook in _eventhooks(context,name;thisarg,filter)
-        islive(hook) && _invokehook(hook,args...;thisarg)
+    for hook in Iterators.filter(islive,_eventhooks(context,name;thisarg,filter))
+        invokecallback(emithook,hook.callback,hook.context,thisarg,args...)
     end
     nothing
 end
@@ -132,8 +134,6 @@ function bail(context::Context,name,args...;thisarg=nothing,filter=nothing)
     firstbailed(eventresults(_eventhooks(context,name;thisarg,filter),args,thisarg))
 end
 
-# Parallel starts every independent listener before settling any deferred result.
-# Failures retain listener indices, so asynchronous completion cannot reorder them.
 rememberpending!(pending,index,result) = nothing
 rememberpending!(pending,index,result::DeferredResult) = push!(pending,index => result)
 listenerfailure(error) = error
@@ -168,8 +168,6 @@ function parallel(context::Context,name,args...;thisarg=nothing,filter=nothing)
     isempty(pending) ? finish() : runtask(finish)
 end
 
-# Serial is the first nonempty result of an ordered effect fold. One task resumes
-# the fold after its first deferred listener; synchronous prefixes stay synchronous.
 function awaitserial(result,remaining)
     answer = resolvecompletion(result)
     isbailed(answer) ? answer : firstbailed((resolvecompletion(value) for value in remaining))
@@ -193,22 +191,16 @@ end
 mutable struct EventContinuation{C}
     chain::C
     index::Int
-    called::Bool
 end
-function (next::EventContinuation)()
-    !next.called || throw(ArgumentError("next() called multiple times"))
-    next.called = true
-    advanceevent(next.chain,next.index)
-end
+(next::EventContinuation)() = advanceevent(next.chain,next.index)
 eventlink(::Nothing,chain) = chain.terminal()
 function eventlink(index::Integer,chain)
-    next = EventContinuation(chain,index+1,false)
+    next = EventContinuation(chain,index+1)
     _invokehook(chain.hooks[index],chain.arguments...,next;thisarg=chain.thisarg)
 end
 advanceevent(chain,index) = eventlink(findnext(islive,chain.hooks,index),chain)
 _waterfall(hooks,args,terminal;thisarg=nothing) = advanceevent(EventChain(hooks,args,terminal,thisarg),1)
 waterfallarguments(terminal,args) = (args,terminal)
-waterfallarguments(::Nothing,::Tuple{}) = throw(ArgumentError("waterfall requires a terminal continuation"))
 waterfallarguments(::Nothing,args::Tuple) = (Base.front(args),last(args))
 function waterfall(context::Context,name,args...;terminal=nothing,thisarg=nothing,filter=nothing)
     arguments,last = waterfallarguments(terminal,args)
@@ -227,7 +219,6 @@ function dispatch(context::Context,mode,name;thisarg=nothing,filter=nothing)
     [(args...) -> dispatchhook(hook,mode,args,thisarg) for hook in _eventhooks(context,name;thisarg,filter)]
 end
 
-"Ordered identity-based registrations with idempotent removal tokens."
 mutable struct DisposableList{T}
     values::Vector{Pair{UInt64,T}}
     nextid::UInt64
@@ -235,7 +226,8 @@ end
 DisposableList{T}() where T = DisposableList{T}(Pair{UInt64,T}[],0)
 DisposableList() = DisposableList{Any}()
 Base.length(list::DisposableList) = length(list.values)
-Base.iterate(list::DisposableList,state=1) = state > length(list.values) ? nothing : (last(list.values[state]),state+1)
+Base.eltype(::Type{DisposableList{T}}) where T = T
+Base.iterate(list::DisposableList,state...) = iterate((last(pair) for pair in list.values),state...)
 removeregistration!(list::DisposableList,::Nothing) = false
 removeregistration!(list::DisposableList,index::Integer) = (deleteat!(list.values,index); true)
 function register!(list::DisposableList,value;prepend=false)

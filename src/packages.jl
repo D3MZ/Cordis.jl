@@ -27,9 +27,6 @@ function environmentinfo(path::AbstractString=pwd())
        layout="julia-project", project, manifest=isfile(joinpath(root, "Manifest.toml")))
 end
 
-# Project edits are value transformations. Resolving a local source is the sole
-# filesystem boundary before this algebra: remove identities, add declarations,
-# then add compat constraints independently of UUID identities.
 stringkeys(value) = Dict{String,Any}(string(key) => item for (key, item) in pairs(value))
 packagepairs(changes) = pairs(changes isa AbstractVector ? Dict(changes) : changes)
 resolvedpackage(value) = value
@@ -67,7 +64,7 @@ function projectchanges(project, changes, section)
     isempty(result["compat"]) && delete!(result, "compat")
     result
 end
-"Transform project identities and compatibility; local paths resolve before editing."
+
 changespec(project::AbstractDict, changes; section="deps") =
     projectchanges(project, [name => resolvedpackage(value) for (name, value) in packagepairs(changes)], section)
 
@@ -206,7 +203,7 @@ function terminateprocess!(process, reader, processid, grace)
     timedwait(() -> !process_running(process) && istaskdone(reader), grace; pollint=0.005)
     signalprocess(process, Base.SIGKILL, processid)
 end
-"Run a package process with bounded diagnostics, idle deadline and cancellation."
+
 function runpackageprocess(command::Cmd; cwd=pwd(), environment=packageenvironment(), timeout=600.0,
                            cancelled=() -> false, tailbytes=65536, grace=0.25, onoutput=(_ -> nothing))
     pipe = Pipe()
@@ -237,8 +234,6 @@ mutable struct PackageEnvironment
     timeout::Float64
 end
 
-# The child owns Pkg activation, loading paths and process environment. The parent
-# serializes its file transaction and computes the committed identity difference.
 const packageguard = ReentrantLock()
 packageoperation(constructor, name, ::Nothing) = (; action=:remove, specification=String(name))
 function packageoperation(constructor, name, value::Union{NamedTuple,AbstractDict})
@@ -293,11 +288,7 @@ function packagecompletion(environment, request)
         (ok=false, value=error)
     end
 end
-"""
-Own a serialized package queue. An omitted environment is inherited and sanitized
-when each subprocess is acquired. An explicit mapping is copied once here and
-retained as the owner's environment snapshot.
-"""
+
 function PackageEnvironment(path::AbstractString; environment=nothing, timeout=600.0)
     queue = Channel{PackageRequest}(32)
     snapshot = isnothing(environment) ? nothing : Dict{String,String}(String(key) => String(value) for (key, value) in environment)
@@ -338,8 +329,6 @@ function scaffoldplan(target::AbstractString; name=basename(abspath(target)), fo
     (; target=abspath(target), name=String(name), overwrite, production, git, install=install && !yes, start=start && !yes)
 end
 
-# Errors are decorated once at a filesystem, network, archive or descriptor
-# boundary. Pure project and lifecycle transformations propagate their own errors.
 function packageboundary(operation, stage, source)
     try
         operation()

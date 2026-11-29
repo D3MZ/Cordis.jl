@@ -109,7 +109,7 @@ function mimetiffdirectory(source, position, bigendian)
     while count > 0 && detected === nothing
         tag = mimeuint(mimespan(source, position, 2), 0, 2, bigendian)
         detected = get(MIME_TIFF_TAGS, tag, nothing)
-        # A recognized tag owns no trailing read; this preserves the documented stream classification.
+
         position = detected === nothing ? mimeskip(source, position + 2, 10) : position
         count -= 1
     end
@@ -249,7 +249,6 @@ mimetruthy(value::AbstractString) = !isempty(value)
 mimeasarvalue(header) = false
 mimeasarvalue(header::JSON3.Object) = mimetruthy(get(header, :files, nothing))
 
-"JSON parsing is the one uncertain external-parser boundary in ASAR signature validation."
 function mimeasarheader(text)
     try
         mimeasarvalue(JSON3.read(text))

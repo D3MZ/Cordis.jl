@@ -6,7 +6,6 @@ export Loader, Entry, EntrySpec, ConfigExpression, ModuleResolutionError,
 
 public SourceOrigin, includesource, patchsource!
 
-"Capabilities of an enclosing include declaration; no parent Entry is shared."
 struct SourceOrigin{P,L,E}
     publish::P
     location::L
@@ -14,9 +13,7 @@ struct SourceOrigin{P,L,E}
 end
 SourceOrigin(publish; location=path -> nothing, expression=(path, text, offset) -> nothing) = SourceOrigin(publish, location, expression)
 
-"Acquire and initially reconcile a source from an include declaration, without waiting latent child dependencies."
 function includesource end
-"Replace a source's ordered overlay value and reconcile its owned entries."
 function patchsource! end
 
 struct ModuleResolutionError <: Exception
@@ -117,10 +114,10 @@ function reverseedges(edges)
     end
     result
 end
-function moduleclosure(graph::ModuleGraph, roots; reverse=false, stop=Set{String}())
+function moduleclosure(graph::ModuleGraph, roots; reverse=false, stop=())
     edges = reverse ? reverseedges(graph.edges) : graph.edges
     result = Set{String}()
-    pending = String.(collect(roots))
+    pending = [String(root) for root in roots]
     while !isempty(pending)
         current = pop!(pending)
         if current ∉ result && current ∉ stop
@@ -147,7 +144,6 @@ mutable struct Loader{F}
     tasks::Vector{Task}
     source::Any
 end
-"Loader-owned named realms shared for the runtime's lifetime, including root restarts."
 struct LoaderRealmState
     named::Dict{Tuple{String,String},Any}
 end
@@ -222,7 +218,6 @@ function _juliaimport(loader::Loader, name::AbstractString)
     empty!(get!(Set{String}, loader.graph.edges, path))
     result = Base.include(modulevalue, path)
     component = Base.invokelatest(_modulecomponent, result, modulevalue)
-    component isa Component || component isa Function || invokecallback(() -> applicable(component,loader.ctx,nothing)) || throw(ArgumentError("invalid component at $path"))
     loader.graph.generations[path] = modulevalue
     loader.graph.components[path] = component
     loader.graph.resolution[String(name)] = path
@@ -241,7 +236,7 @@ end
 
 function entry(loader::Loader, id::AbstractString)
     parts = split(id, ':'; limit=2)
-    item = get(() -> throw(KeyError(id)), loader.store, String(first(parts)))
+    item = loader.store[String(first(parts))]
     if length(parts) == 1
         item
     else
@@ -320,7 +315,7 @@ function _disposeentry!(item::Entry)
     item.disposing = true
     try
         fiber = isnothing(item.outer) ? item.inner : item.outer
-        isnothing(fiber) || resolvecompletion(dispose(fiber))
+        isnothing(fiber) || resolvecompletion(disposecompletion(fiber))
     finally
         item.outer = nothing
         item.inner = nothing
@@ -518,7 +513,7 @@ function removeentry!(loader::Loader, id::AbstractString; origin=:runtime)
     filter!(!=(item.spec.id),_entrylist(loader,item.parent))
     delete!(loader.store,item.spec.id)
     _syncgroup!(loader,item.parent)
-    foreach(key -> first(key) == item.spec.id && delete!(loader.localrealms,key),collect(keys(loader.localrealms)))
+    filter!(pair -> first(first(pair)) != item.spec.id, loader.localrealms)
     previous = item.task
     task = runtask() do
         previous isa Task && !istaskdone(previous) && wait(previous)
@@ -540,11 +535,11 @@ end
 function reconcile!(loader::Loader, specifications; parent=nothing, origin=:source)
     specifications isa AbstractVector || throw(ArgumentError("entry configuration must be a list"))
     desired = map(EntrySpec, specifications)
-    specified = [spec.id for spec in desired if !isempty(spec.id)]
+    specified = Iterators.filter(!isempty, (spec.id for spec in desired))
     allunique(specified) || throw(ArgumentError("duplicate entry id"))
     previous = copy(_entrylist(loader, parent))
     following = [reconcileentry!(loader, spec, parent, origin).spec.id for spec in desired]
-    removed = setdiff(previous, following)
+    removed = setdiff!(previous, following)
     foreach(id -> haskey(loader.store, id) && removeentry!(loader, id; origin), removed)
     list = _entrylist(loader, parent)
     empty!(list)
@@ -558,7 +553,7 @@ function transferentries!(source, target, members)
         delete!(source.store, item.spec.id)
         target.store[item.spec.id] = item
         item.owner = target
-        for key in filter(key -> first(key) == item.spec.id, collect(keys(source.localrealms)))
+        for key in Iterators.filter(key -> first(key) == item.spec.id, keys(source.localrealms))
             target.localrealms[key] = pop!(source.localrealms, key)
         end
     end
@@ -595,8 +590,6 @@ function moveentry!(loader::Loader, id::AbstractString, parent; position=typemax
     item
 end
 
-
-"Wait current import and lifecycle tasks; missing future providers remain pending."
 function pendingloadertasks(loader)
     filter!(task -> !istaskdone(task), loader.tasks)
     pending = Union{Task,Fiber}[loader.tasks...]
@@ -632,7 +625,6 @@ Base.wait(loader::Loader) = loaderwait(loader)
 
 public attachsource!, modulepaths, reporterror!
 
-"Construct an independent loader owner with an existing resolution policy."
 Loader(context::Context, template::Loader; basepath=template.basepath, commit=nothing, publish=false) =
     Loader(context; importer=template.importer, basepath, commit, publish)
 contextof(loader::Loader) = loader.ctx
@@ -655,18 +647,14 @@ function expressionlocation(item::Entry, path, expression::AbstractString, offse
     isnothing(source) ? nothing : expressionlocation(source, item.spec.id, path, expression, offset)
 end
 
-
-
 public ModuleSnapshot, ModuleReplacement, GenerationAttempt, modulesnapshot, preparemodule!,
        loadcomponent!, restoremodules!, commitmodules!, containsmodulepath, modulepathchanged
 
-"Independent module metadata for a replacement plan; owner dictionaries are copied."
 struct ModuleSnapshot
     basepath::String
     graph::ModuleGraph
     cache::Dict{String,Any}
 end
-"A prepared module replacement, without lifecycle or cache mutation."
 struct ModuleReplacement
     root::String
     request::String
@@ -698,14 +686,14 @@ function preparemodule!(loader::Loader, request)
 end
 function restoregeneration!(loader, previous, cache, root)
     graph = loader.graph
-    fresh = setdiff(moduleclosure(graph, [root]), keys(previous.edges))
+    fresh = setdiff(moduleclosure(graph, (root,)), keys(previous.edges))
     foreach(path -> delete!(graph.edges, path), fresh)
     for field in (:generations, :components)
         old, current = getfield(previous, field), getfield(graph, field)
         haskey(old, root) && (current[root] = old[root])
     end
     graph.edges[root] = get(Set{String}, previous.edges, root)
-    for path in moduleclosure(previous, [root])
+    for path in moduleclosure(previous, (root,))
         haskey(previous.edges, path) && (graph.edges[path] = copy(previous.edges[path]))
     end
     for (name, path) in previous.resolution

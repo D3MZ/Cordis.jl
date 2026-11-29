@@ -2,7 +2,6 @@ using TOML
 
 public findproject, projectdata, projectrecords, modulesources
 
-"Locate a native project without selecting a package-manager or lifecycle owner."
 function findproject(path::AbstractString=pwd(); filename="Project.toml")
     directory = isfile(path) ? dirname(abspath(path)) : abspath(path)
     while !isfile(joinpath(directory, filename)) && dirname(directory) != directory
@@ -11,7 +10,6 @@ function findproject(path::AbstractString=pwd(); filename="Project.toml")
     isfile(joinpath(directory, filename)) ? realpath(directory) : nothing
 end
 
-"Read an independent metadata value; missing optional files produce an empty map."
 function projectdata(root::AbstractString; filename="Project.toml")
     path = joinpath(root, filename)
     isfile(path) ? TOML.parsefile(path) : Dict{String,Any}()
@@ -19,7 +17,6 @@ end
 projectrecords(records::AbstractVector) = records
 projectrecords(record) = (record,)
 
-"Ordered source candidates declared by a Project and its Manifest."
 function modulesources(root, name, project, manifest)
     declaration = get(get(project, "sources", Dict()), name, Dict())
     explicit = declaration isa AbstractDict && haskey(declaration, "path") ?

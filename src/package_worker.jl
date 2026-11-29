@@ -1,5 +1,5 @@
-# Standalone native Pkg worker. The selected project and environment belong only
-# to this process; the supervising package owner retains backups and publication.
+
+
 using Pkg, Serialization
 
 applyoperation(operation, ::Val{:remove}) = Pkg.rm(operation.specification)

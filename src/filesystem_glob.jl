@@ -55,8 +55,6 @@ function _globalternatives(pattern,separator)
     push!(pieces,takestring!(buffer))
 end
 
-# Picomatch's POSIX classes are explicitly ASCII, including under a Unicode
-# regexp engine. PCRE's named classes would also accept non-ASCII letters.
 const _GLOB_POSIX_CLASSES = Dict(
     "alnum"=>raw"a-zA-Z0-9", "alpha"=>raw"a-zA-Z", "ascii"=>raw"\x00-\x7f",
     "blank"=>raw" \t", "cntrl"=>raw"\x00-\x1f\x7f", "digit"=>raw"0-9",
@@ -150,8 +148,6 @@ function globbrace(characters,index,startsegment,dot)
 end
 
 function _globrange(body)
-    # The pinned upstream parser sorts range fields into one character class.
-    # It does not implement numeric padding or a numerical step argument.
     fields=sort!(split(body,".."));expression="["*join(fields,'-')*"]"
     try
         Regex(expression)
@@ -200,22 +196,14 @@ function _globbody(pattern::AbstractString,startsegment::Bool=true;dot::Bool=fal
     end
     takestring!(output)
 end
-"Compile the pinned Cordis glob grammar to an anchored native regular expression."
 globregex(pattern::AbstractString;dot=false) = Regex("^"*_globbody(pattern;dot)*"\$")
 function _globbase(pattern::AbstractString)
-    parts = String[]
-    for segment in split(pattern, '/')
-        occursin(r"(?<!\\)[*?\[\{(]", segment) && break
-        push!(parts, replace(segment, r"\\(.)" => s"\1"))
-    end
-    result = join(parts, '/')
+    segments = Iterators.takewhile(segment -> !occursin(r"(?<!\\)[*?\[\{(]",segment),eachsplit(pattern,'/'))
+    result = join((replace(segment,r"\\(.)"=>s"\1") for segment in segments),'/')
     result == "." ? "" : result
 end
-createfilter(filter::Function) = filter
-createfilter(filter::WatchFilter) = filter
-createfilter(patterns::Tuple{Vararg{AbstractString}}) = createfilter(collect(patterns))
-createfilter(filter) = applicable(filter,"",false) ? filter : throw(ArgumentError("expected patterns or a callable path predicate"))
-function createfilter(patterns::AbstractVector{<:AbstractString})
+createfilter(filter) = filter
+function createfilter(patterns::Union{AbstractVector{<:AbstractString},Tuple{Vararg{AbstractString}}})
     normalized = map(patterns) do entry
         negated = startswith(entry, '!')
         pattern = _normalizepattern(negated ? entry[2:end] : entry)
@@ -223,8 +211,6 @@ function createfilter(patterns::AbstractVector{<:AbstractString})
     end
     lastincluding = findlast(value -> !first(value), normalized)
     rules = map(enumerate(normalized)) do (index, (negated, pattern))
-        # Exact equality is its own predicate, as in picomatch; it need not
-        # duplicate every literal character in the compiled regexp.
         WatchRule(negated,pattern=="." ? Regex("(?s)^.*\$") : globregex(pattern),pattern,
             _globbase(pattern),!negated || (lastincluding!==nothing && index<lastincluding))
     end

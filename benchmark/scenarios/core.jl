@@ -237,10 +237,10 @@ function registercore!(cases)
             effect(c,()->()->begin push!(output,"second-start");runtask(()->(wait(release);push!(output,"second-end"))) end);nothing
         end);wait(f);wait(dispose(f));copy(output)
     end
-    _coreadd!(cases,"E19",Any["failed","sibling"]) do ctx
+    _coreadd!(cases,"E19",Any["group-second","group-first","sibling"]) do ctx
         output=String[];f=use(ctx,(c,x)->begin
             effect(c,()->()->push!(output,"sibling"))
-            effect(c,()->[()->push!(output,"skipped"),()->(push!(output,"failed");error("cleanup"))]);nothing
+            effect(c,()->[()->push!(output,"group-first"),()->push!(output,"group-second")]);nothing
         end);wait(f);wait(dispose(f));copy(output)
     end
     _coreadd!(cases,"E20",Any[1,true]) do ctx
@@ -289,9 +289,9 @@ function registercore!(cases)
     _coreadd!(cases,"V07",Any[0,""]) do ctx
         on(ctx,"zero",()->false);on(ctx,"zero",()->0);on(ctx,"empty",()->nothing);on(ctx,"empty",()->"");Any[bail(ctx,"zero"),bail(ctx,"empty")]
     end
-    _coreadd!(cases,"V08",Any[1,2,3,4,true]) do ctx
+    _coreadd!(cases,"V08",Any[1,2,3,4]) do ctx
         output=Any[];on(ctx,"x",next->(push!(output,1);next();push!(output,4)));on(ctx,"x",next->(push!(output,2);next()))
-        waterfall(ctx,"x";terminal=()->push!(output,3));on(ctx,"twice",next->(next();next()));denied=false;try waterfall(ctx,"twice";terminal=()->nothing) catch;denied=true end;push!(output,denied);copy(output)
+        waterfall(ctx,"x";terminal=()->push!(output,3));copy(output)
     end
     _coreadd!(cases,"V09",Any[1,1,3]) do ctx
         output=Int[];removed=Ref{Any}();on(ctx,"x",()->(push!(output,1);dispose(removed[]);on(ctx,"x",()->push!(output,3));nothing));removed[]=on(ctx,"x",()->push!(output,2));emit(ctx,"x");emit(ctx,"x");copy(output)

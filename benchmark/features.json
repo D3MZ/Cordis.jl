@@ -5,1081 +5,929 @@
     {
       "id": "C01",
       "contract": "Function, constructor, and object-with-apply component forms",
-      "julia": "One explicit initializer protocol over ordinary functions and callable structs; concrete callable field",
       "family": "construction"
     },
     {
       "id": "C02",
       "contract": "Multiple fibers of one implementation; unique instance identity",
-      "julia": "Immutable component descriptor plus separate instance and implementation IDs",
       "family": "construction"
     },
     {
       "id": "C03",
       "contract": "Registry enumeration and replacement preserve fiber ID/config/parent, forward old implementation references and leave preexisting target fibers unchanged",
-      "julia": "Maps keyed by implementation identity; explicit alias chains and generation replacement",
       "family": "registry"
     },
     {
       "id": "C04",
       "contract": "Declarative required injections with per-dependency metadata",
-      "julia": "Symbol names and a tuple/collection of requirements; preserve the source declaration checks",
       "family": "resolution"
     },
     {
       "id": "C05",
       "contract": "Missing dependencies keep a fiber pending",
-      "julia": "Readiness predicate; subscribe to binding changes; no polling and no exception for normal absence",
       "family": "availability"
     },
     {
       "id": "C06",
       "contract": "Optional behavior through nested `inject` fibers or method injection decorators",
-      "julia": "A child component requiring the optional capability; the parent remains independent of it",
       "family": "availability"
     },
     {
       "id": "C07",
       "contract": "Service provision and revocation are effects; one provider per resolved key",
-      "julia": "Binding record and unique ownership token; preserve duplicate-provider rejection at acquisition",
       "family": "provision"
     },
     {
       "id": "C08",
-      "contract": "Provider availability predicate runs in consumer context; false or a logged exception withholds the binding",
-      "julia": "Execute predicate at its boundary and supply admission outcome to the planner",
-      "family": "resolution"
+      "contract": "Provider availability predicate runs in consumer context; false withholds the binding",
+      "family": "resolution",
+      "policy_difference": {
+        "predicate_exception": {
+          "cordis": "logged and converted to an unavailable binding",
+          "cordis_jl": "propagated"
+        },
+        "compared": "successful predicate evaluation changing from false to true"
+      }
     },
     {
       "id": "C09",
       "contract": "Provider-only value update retains binding identity and causes no automatic notification/restart",
-      "julia": "Owned dynamic value cell; function barriers after resolution preserve arbitrary payload-type changes",
       "family": "provision"
     },
     {
       "id": "C10",
       "contract": "Scoped context derivation, parent relationship, and root context",
-      "julia": "Small explicit context/view values sharing the runtime store; no prototype chain",
       "family": "context"
     },
     {
       "id": "C11",
       "contract": "Fresh isolation realm, shared labeled realm, inheritance",
-      "julia": "Explicit realm IDs and key-to-realm mapping; fresh and shared realms use the same mechanism",
       "family": "realms"
     },
     {
       "id": "C12",
       "contract": "Dependency admission can be inherited through the parent context, bounded by isolation",
-      "julia": "Resolve a declared capability view at activation; model ownership ancestry separately from realm boundaries",
       "family": "resolution"
     },
     {
       "id": "C13",
       "contract": "Committed dependency view during activation and cleanup",
-      "julia": "Stable binding handles held by an activation episode until all its cleanup completes",
       "family": "drain"
     },
     {
       "id": "C14",
       "contract": "Root and explicit `get` bypass injection admission; strict get filters active providers, non-strict get can expose inactive bindings",
-      "julia": "Separate inspection/administration interface from the typed dependency view",
       "family": "inspection"
     },
     {
       "id": "C15",
       "contract": "Callable services and derived service views",
-      "julia": "Callable structs and small immutable adapters; extend configuration without reconstructing the underlying service",
       "family": "invocation"
     },
     {
       "id": "C16",
       "contract": "Definition scope governs dependencies; use scope governs interception, isolation and effect ownership, including returned tracked values",
-      "julia": "Explicit two-environment bound values; return similarly bound adapters",
       "family": "invocation"
     },
     {
       "id": "C17",
       "contract": "Namespaces, associated subservices, accessor properties, and mixin forwarding",
-      "julia": "Symbol subservice names, generic functions and context-aware adapters; property syntax forwards to the same semantics",
       "family": "invocation"
     },
     {
       "id": "C18",
       "contract": "Class and method injection decorators; construction hooks precede `Service.init`, and service publication follows successful initialization",
-      "julia": "Constructors plus component descriptors with explicit initialization order; optional syntax macro only if it removes demonstrated repetition",
       "family": "construction"
     },
     {
       "id": "C19",
       "contract": "Synchronous configuration validation/transformation with path-aware errors; invalid loaded updates preserve the old instance/config; async config validation rejected",
-      "julia": "Typed constructors at ingress; raw source separate from resolved configuration",
       "family": "configuration"
     },
     {
       "id": "C20",
       "contract": "Registry and service diagnostics: identities, states, errors, requirements, provisions, effects",
-      "julia": "Immutable snapshots/iterators over public metadata; avoid exposing mutable runtime tables",
       "family": "inspection"
     },
     {
       "id": "C21",
       "contract": "Explicit re-isolation stops inherited admission even when the same realm token is reused",
-      "julia": "Track admission boundary separately from equality of realm IDs",
       "family": "realms"
     },
     {
       "id": "C22",
       "contract": "Ordered disposable collection supports append/prepend/removal/clear/iteration; tracing preserves error provenance",
-      "julia": "Native collection interface, ownership tokens and Julia exception/backtrace values",
       "family": "ownership"
     },
     {
       "id": "C23",
       "contract": "Root builtins and standard-service namespace survive reusable root reset",
-      "julia": "Distinguish reset of root-owned effects from final host close",
       "family": "lifecycle"
     },
     {
       "id": "C24",
       "contract": "Deprecated `plugin`, `dispatch` and timer aliases; JS prototype/callability/stack helpers",
-      "julia": "Optional compatibility aliases; native Julia callables, types and stack traces for host mechanics",
       "family": "compatibility"
     },
     {
       "id": "E01",
       "contract": "Synchronous acquisition returning a disposer",
-      "julia": "Concrete acquisition callable returning an undo record/callable",
       "family": "effects"
     },
     {
       "id": "E02",
       "contract": "Promise-based acquisition and asynchronous disposal",
-      "julia": "Task completion returns the undo; runtime waits for cleanup completion before releasing dependent bindings",
       "family": "effects"
     },
     {
       "id": "E03",
       "contract": "Iterators report incremental inverses and normal final-return cleanup; no-cleanup is allowed; malformed effects rejected; async retirement closes the iterator/finally",
-      "julia": "Native `iterate` plus explicit completion/close semantics; task-backed advancement for asynchronous stages",
       "family": "effects"
     },
     {
       "id": "E04",
       "contract": "A `ctx.effect` group unwinds sequentially in reverse order; direct initializer/Service.init yields are separate top-level disposers",
-      "julia": "`∘` for bounded ordered groups; reverse traversal for dynamic groups; retain the distinct collector/ownership boundaries",
       "family": "recovery"
     },
     {
       "id": "E05",
       "contract": "Nested effect groups transfer already tracked child disposers into group ownership",
-      "julia": "Ownership tokens prevent double cleanup; explicit ordered group boundary",
       "family": "recovery"
     },
     {
       "id": "E06",
       "contract": "A returned disposer supports early selective disposal and repeated calls become inert",
-      "julia": "Consume the registration token exactly once; no deletion by value equality",
       "family": "recovery"
     },
     {
       "id": "E07",
       "contract": "`leak` releases runtime cleanup ownership",
-      "julia": "Explicit detach/transfer operation; recipient becomes responsible for disposal",
       "family": "ownership"
     },
     {
       "id": "E08",
       "contract": "Effect labels and nested effect metadata are inspectable",
-      "julia": "Immutable labels plus optional metadata tree; diagnostic work measured separately",
       "family": "inspection"
     },
     {
       "id": "E09",
       "contract": "Six observable states: pending, loading, active, unloading, failed, disposed",
-      "julia": "Small state tags and transition dispatch over events; avoid a ladder of unrelated booleans",
       "family": "lifecycle"
     },
     {
       "id": "E10",
       "contract": "Dependency insertion/removal activates or unloads consumers",
-      "julia": "Target recomputation and epoch comparison, with subscription candidates keyed by realm and service",
       "family": "availability"
     },
     {
       "id": "E11",
       "contract": "Equal-valued provider replacement still reloads consumers",
-      "julia": "Compare binding UIDs and implementation revisions, not payload equality",
       "family": "replacement"
     },
     {
       "id": "E12",
       "contract": "Load commits dependencies; only active providers satisfy new consumers",
-      "julia": "Separate publication status from internal resource existence",
       "family": "lifecycle"
     },
     {
       "id": "E13",
       "contract": "Provider withdrawal drains committed consumers before provider cleanup",
-      "julia": "Per-binding dependent ownership and completion messages",
       "family": "drain"
     },
     {
       "id": "E14",
       "contract": "In-flight activation finishes its current awaited stage, records its inverse, then cleans up if superseded",
-      "julia": "Epoch-tagged completion; cooperative retirement; no forced interruption of arbitrary Julia code",
       "family": "supersession"
     },
     {
       "id": "E15",
       "contract": "Update bursts coalesce while lifecycle work is already running",
-      "julia": "Retain the latest target/revision while accepting old completion only for cleanup",
       "family": "supersession"
     },
     {
       "id": "E16",
       "contract": "Failed activation cleans up successful tracked stages and retains the fiber error; a failing acquisition must clean any not-yet-recorded residual effect itself",
-      "julia": "Failure is a lifecycle outcome; acquisition/recording and cleanup contracts are explicit at the boundary",
       "family": "failure"
     },
     {
       "id": "E17",
       "contract": "Failed fibers recover through update or replacement; availability refresh and `restart()` do not clear failure",
-      "julia": "Explicit retry event with the pinned sticky-failure behavior",
       "family": "failure"
     },
     {
       "id": "E18",
       "contract": "Independent top-level cleanup groups start in reverse registration order and can run concurrently",
-      "julia": "Reverse-ordered starts and joined completion handles; preserve sequential order inside each ordered group without implying CPU parallelism",
       "family": "drain"
     },
     {
       "id": "E19",
-      "contract": "Cleanup failure is logged while other top-level groups are still attempted",
-      "julia": "Collect sibling outcomes; preserve the fact that a failed inverse may stop earlier inverses inside its group",
-      "family": "failure"
+      "contract": "Successful cleanup groups execute in reverse registration order, with each group's inverses in reverse acquisition order",
+      "family": "drain",
+      "policy_difference": {
+        "inverse_exception": {
+          "cordis": "logged while remaining top-level groups are attempted",
+          "cordis_jl": "propagated at invocation or completion without catch-and-continue"
+        },
+        "compared": "successful ordered cleanup of a two-inverse group and an independent sibling"
+      }
     },
     {
       "id": "E20",
       "contract": "Parent-created child fibers are owned effects; retirement removes child registrations",
-      "julia": "Parent ownership token includes child retirement and completion handle",
       "family": "ownership"
     },
     {
       "id": "E21",
       "contract": "Parent ownership does not itself establish consumer/provider order",
-      "julia": "Separate ownership tree from dependency relation; dependent cleanup uses binding edges",
       "family": "ownership"
     },
     {
       "id": "E22",
       "contract": "Per-fiber update middleware, or explicitly global middleware, can accept a resolved configuration without restarting; persistence can be bypassed",
-      "julia": "Pure change classifier plus scoped update policy callable; raw/persisted configuration is separate",
       "family": "configuration"
     },
     {
       "id": "E23",
       "contract": "Await waits current lifecycle quiescence, returns for stable pending, throws retained failure; root reset recovers root effects",
-      "julia": "`wait`/`fetch` for completion; a wait-for-readiness operation would be explicitly additional",
       "family": "lifecycle"
     },
     {
       "id": "E24",
       "contract": "Disposed contexts reject new effects; the current guard only checks retirement identity",
-      "julia": "Preserve the live-UID guard, including retained pending/failed contexts and the distinction between restart-driven and explicit-disposal unloading",
       "family": "ownership"
     },
     {
       "id": "V01",
       "contract": "Nearest admitting injection metadata, then outer-to-inner context overrides; own provisions have no admitting injection metadata",
-      "julia": "Provider-defined merge; use native `merge` for right-biased records; associativity is a declared law",
       "family": "interception"
     },
     {
       "id": "V02",
       "contract": "Interception can change independently of component construction",
-      "julia": "Updated invocation metadata view; distinguish dynamic resolution from premerged snapshots",
       "family": "interception"
     },
     {
       "id": "V03",
       "contract": "String/symbol event keys; context-bound subscriptions, removal, prepend, once and filtering; global listeners bypass context filtering",
-      "julia": "Symbol names plus separate identity tokens for identity-keyed events; owned listener tokens and ordered slots; remove once-listener before invocation",
       "family": "events"
     },
     {
       "id": "V04",
       "contract": "Synchronous `emit` invokes listeners in order and propagates synchronous failure",
-      "julia": "`foreach` over a stable eligible listener view",
       "family": "events"
     },
     {
       "id": "V05",
       "contract": "`parallel` invokes callbacks in source order, waits for all returned work and aggregates failures",
-      "julia": "Ordered invocation plus joined completion handles; preserve synchronous/deferred relationships without automatic threaded callbacks",
       "family": "events"
     },
     {
       "id": "V06",
       "contract": "`bail` returns the first synchronous answer; `serial` does the same while awaiting each listener",
-      "julia": "Ordered short-circuit search with an explicit no-answer representation",
       "family": "events"
     },
     {
       "id": "V07",
       "contract": "False/null/undefined are no-answer values; zero and empty string are answers",
-      "julia": "Explicit no-answer representation plus false; preserve absence versus a legitimate `nothing` payload where the operation distinguishes them",
       "family": "events"
     },
     {
       "id": "V08",
-      "contract": "`waterfall` is continuation middleware; `next()` is single-use",
-      "julia": "Compose callable middleware around a continuation; each invocation gets its own continuation state",
-      "family": "middleware"
+      "contract": "Ordered middleware continuation and terminal result",
+      "family": "middleware",
+      "policy_difference": {
+        "repeated_continuation": {
+          "cordis": "rejected",
+          "cordis_jl": "allowed"
+        },
+        "compared": "one continuation invocation per listener"
+      }
     },
     {
       "id": "V09",
       "contract": "Removal during dispatch skips removed listeners; new registrations do not join the current snapshot",
-      "julia": "Stable registration snapshot plus live token validity; benchmark snapshot construction separately from invocation",
       "family": "events"
     },
     {
       "id": "V10",
       "contract": "Internal hooks expose plugin, replacement, status, service, config, update, get/set, listener and dispatch activity; dispatch instrumentation excludes internal events",
-      "julia": "Typed runtime events and narrow extension points; retain ordering and interception semantics without recursive instrumentation",
       "family": "instrumentation"
     },
     {
       "id": "V11",
       "contract": "Context-bound callback tracing maintains caller/provider ownership through callbacks",
-      "julia": "Explicit captured invocation context; task-local propagation only where it has defined semantics",
       "family": "invocation"
     },
     {
       "id": "V12",
       "contract": "Named loggers, levels, contextual metadata, sequence/time, weak fiber association",
-      "julia": "Julia `Logging` adapter with `@info` and related native macros; attach component metadata",
       "family": "logging"
     },
     {
       "id": "V13",
       "contract": "Reversible exporters, per-name levels, aggregate/cause traversal, formatting with previous-message time, bounded message buffer",
-      "julia": "Owned exporters and bounded storage; a pure built-in renderer maps message plus prior timestamp to text plus next timestamp; custom callbacks and sink I/O remain effectful",
       "family": "logging"
     },
     {
       "id": "V14",
       "contract": "Console/browser exporters, colors, timestamps, multiline prefixes, output limits",
-      "julia": "Native terminal/IO exporter; browser rendering belongs in an optional frontend adapter",
       "family": "logging"
     },
     {
       "id": "L01",
       "contract": "Persistent entries identify name/module, payload, group, extra injection, disabled flag, isolation and interception",
-      "julia": "Immutable typed entry records; stable IDs independent of array position",
       "family": "configuration"
     },
     {
       "id": "L02",
       "contract": "Module namespace resolution, export selection, and component import cache",
-      "julia": "Julia module/initializer references resolved at the loader boundary; explicit identity/version cache",
       "family": "loading"
     },
     {
       "id": "L03",
       "contract": "Concurrent import/evaluation with lifecycle-driven dependency readiness",
-      "julia": "Tasks load independent entries; the same core readiness logic activates them",
       "family": "loading"
     },
     {
       "id": "L04",
       "contract": "Recursive JavaScript-expression interpolation using a context; expressions remain in source config",
-      "julia": "Native Julia callable/expression adapter with the same context inputs; preserve source expressions and provenance; unchanged JavaScript text requires a separate JS adapter",
       "family": "configuration"
     },
     {
       "id": "L05",
       "contract": "Stable keyed reconciliation supports addition, removal, payload updates and rebuilds",
-      "julia": "`setdiff`, `intersect`, `map`, and field-specific classifiers",
       "family": "reconciliation"
     },
     {
       "id": "L06",
       "contract": "Component name/module or resolved entry injections rebuild; changing source ID removes/creates; payload updates can be accepted; interception/isolation can patch context",
-      "julia": "Distinct data constructors for changes; execute only the classified work",
       "family": "reconciliation"
     },
     {
       "id": "L07",
       "contract": "Disabled ordinary entries retain configuration; enable creates a fresh fiber",
-      "julia": "Keep declaration identity separate from runtime instance identity",
       "family": "reconciliation"
     },
     {
       "id": "L08",
       "contract": "Child groups and group flattening, ordering and reparenting",
-      "julia": "Entry tree with pure traversal; ownership follows explicit entries",
       "family": "reconciliation"
     },
     {
       "id": "L09",
       "contract": "Local realms persist with entry identity; named realms share services across groups",
-      "julia": "Realm table keyed by stable entry and contract; reference accounting for unused realms",
       "family": "realms"
     },
     {
       "id": "L10",
       "contract": "Dynamic isolation reassignment moves bindings and selectively notifies affected consumers",
-      "julia": "Pure realm delta plus owned binding transfer; publish only a valid transfer",
       "family": "realms"
     },
     {
       "id": "L11",
       "contract": "Isolation collision can block a transfer while the binding retains its actual old realm",
-      "julia": "Track actual binding realm separately from proposed context mapping; explicit conflict outcome",
       "family": "realms"
     },
     {
       "id": "L12",
       "contract": "Component changes synchronize back to declarative config",
-      "julia": "Typed config patches and ownership-aware routing to the source entry",
       "family": "configuration"
     },
     {
       "id": "L13",
       "contract": "YAML/JSON includes, nested files, location/path reporting and stable anonymous IDs",
-      "julia": "Retain JSON/YAML data capabilities and source ownership; native Julia programmatic configuration and optional TOML input normalize to the same entry model",
       "family": "includes"
     },
     {
       "id": "L14",
       "contract": "File/runtime three-way reconciliation, patch journal, conflict handling and serialized writes",
-      "julia": "Pure three-way diff and patch application; file wins current upstream conflicts; one owner executes writes",
       "family": "includes"
     },
     {
       "id": "L15",
       "contract": "Atomic temporary-file-and-rename writes; external watches reload entries",
-      "julia": "Base filesystem operations and `FileWatching`; lifecycle owns watcher and pending writes",
       "family": "includes"
     },
     {
       "id": "L16",
       "contract": "Module import graph, internal accepted/declined host boundaries and stale importer closure",
-      "julia": "Explicit module graph and least fixed-point propagation over sets; no invented public accept/decline-hook API",
       "family": "hotreplacement"
     },
     {
       "id": "L17",
       "contract": "File changes queue while busy and reconcile as a batch; aborted roots may retry with the next batch",
-      "julia": "Channel-fed change collection; pure batch plan; separate queue and active transaction state",
       "family": "hotreplacement"
     },
     {
       "id": "L18",
       "contract": "Staged reimport, entry replacement and pre-commit rollback",
-      "julia": "Prepare a fresh module/implementation generation before changing published bindings",
       "family": "hotreplacement"
     },
     {
       "id": "L19",
       "contract": "Import failure can preserve the old generation; apply failure after replacement leaves a failed fiber",
-      "julia": "Distinguish preparation failure from lifecycle failure; no invented whole-system transaction",
       "family": "hotreplacement"
     },
     {
       "id": "L20",
       "contract": "Reload waits for relevant lifecycle/drain completion and returns skipped changes that a host may apply through restart",
-      "julia": "Component completion handles and typed skip reasons; restart remains host policy",
       "family": "hotreplacement"
     },
     {
       "id": "L21",
       "contract": "Code already referenced elsewhere can remain old; dynamically imported edges may be absent from the graph",
-      "julia": "Generation handles and explicit dependency recording; do not promise arbitrary module unloading or automatic reference rewriting",
       "family": "retention"
     },
     {
       "id": "L22",
       "contract": "Entry tree lookup/enumeration, ordered create/update/remove/move and cross-tree transfer preserve surviving identity",
-      "julia": "Native tree plus ID index; validate a pure patch before structural commit",
       "family": "reconciliation"
     },
     {
       "id": "L23",
       "contract": "Outer entry-injection and inner component-injection scopes differ; disabled verdict is cached for its dependency episode; structural `group: true` stays enabled and its verdict suppresses descendants",
-      "julia": "Separate parent/expression/component environments and generation-keyed verdict; invalid expression blocks activation",
       "family": "configuration"
     },
     {
       "id": "L24",
       "contract": "Latest pending import wins; disable/remove during import blocks late activation; missing target and inner-import errors differ",
-      "julia": "Epoch-tagged import completion, stale-result cleanup and source provenance",
       "family": "loading"
     },
     {
       "id": "L25",
       "contract": "Component-origin config changes persist; self-disposal disables its entry; parent teardown does not",
-      "julia": "Origin-tagged journal; runtime retirement is distinct from desired-configuration editing",
       "family": "configuration"
     },
     {
       "id": "L26",
       "contract": "Moving enabled entries can retain fibers when dependencies stay unchanged; disabled ancestry causes unload",
-      "julia": "Transfer ownership token and recompute target rather than reconstruct unconditionally",
       "family": "reconciliation"
     },
     {
       "id": "L27",
       "contract": "Loader await waits current tasks, not all future missing services",
-      "julia": "Quiescence completion handle; readiness remains a separate predicate",
       "family": "loading"
     },
     {
       "id": "L28",
       "contract": "Include defaults only initialize missing files; invalid edits retain last valid runtime and block destructive overwrite; anonymous IDs stabilize without immediate write",
-      "julia": "Parse outcome, last accepted source snapshot and independent identity reconciliation",
       "family": "includes"
     },
     {
       "id": "L29",
       "contract": "Ordered overlays support ID/name guards, insertion, group replacement and later references to earlier inserted entries",
-      "julia": "Ordered patch algebra; no assumed commutativity",
       "family": "includes"
     },
     {
       "id": "L30",
       "contract": "Journals coalesce per-entry edits, cancel create/remove and route writes to actual base/patch/nested-include owner",
-      "julia": "Native change records, source-owner index and pure journal reduction",
       "family": "includes"
     },
     {
       "id": "L31",
       "contract": "Pending journal survives missing/read-only files and write failures; refresh/flush/stop manage recovery; stop flushes first",
-      "julia": "Retained journal and explicit completion outcomes",
       "family": "includes"
     },
     {
       "id": "L32",
       "contract": "Diagnostics preserve field/key/ancestor spans, expression/YAML mappings and original inner errors",
-      "julia": "Source provenance records separate from runtime kernels",
       "family": "includes"
     },
     {
       "id": "L33",
       "contract": "HMR serializes transactions, rejects nested active transactions, optionally watches canonical paths with filters/debounce",
-      "julia": "One reload owner, changed-root sets and explicit transaction identity",
       "family": "hotreplacement"
     },
     {
       "id": "L34",
       "contract": "Shared changed modules in old or new graphs connect reload units; unchanged shared modules do not; independent units commit separately",
-      "julia": "Connected-component partition over the affected module relation",
       "family": "hotreplacement"
     },
     {
       "id": "L35",
       "contract": "Failed module jobs are swept; host/native/ambiguous import/export changes can be skipped; settled/aborted/skipped outcomes are explicit",
-      "julia": "Typed preparation/result records with error/reason provenance",
       "family": "hotreplacement"
     },
     {
       "id": "L36",
       "contract": "Direct core registrations, per-instance configs, disabled future imports and host-child races are handled",
-      "julia": "Replace by implementation identity; stable instance handles and generation checks",
       "family": "hotreplacement"
     },
     {
       "id": "L37",
       "contract": "Unrelated slow cleanup does not block fast replacement; package/manifest/symlink resolution changes invalidate adapter caches",
-      "julia": "Per-unit/per-binding completion; Julia environment-resolution adapter owns its caches",
       "family": "hotreplacement"
     },
     {
       "id": "F01",
       "contract": "One-shot callback timeout and awaitable timeout; context disposal cancels/rejects; fired effect unregisters",
-      "julia": "`Timer`, owned `close`, and completion value",
       "family": "timers"
     },
     {
       "id": "F02",
       "contract": "Repeating callback interval and asynchronous tick iterator",
-      "julia": "Repeating timer plus explicit pending-reader queue",
       "family": "timers"
     },
     {
       "id": "F03",
       "contract": "Tick iterator serves pending reads FIFO and drops ticks with no waiting reader; return/throw/disposal settle all pending reads and determine future-read behavior",
-      "julia": "Pure waiter/terminal-state transition plus native completion; a buffered producer channel alone changes semantics",
       "family": "timers"
     },
     {
       "id": "F04",
       "contract": "Throttle uses monotonic time, immediate leading call, latest trailing arguments and optional no-trailing policy",
-      "julia": "Callable state value with deadline reducer; timer handles are owned effects",
       "family": "timers"
     },
     {
       "id": "F05",
       "contract": "Debounce retains latest arguments until quiet interval and becomes inert after disposal",
-      "julia": "Same timer/deadline primitives with a different transition function",
       "family": "timers"
     },
     {
       "id": "F06",
       "contract": "Dotenv precedence: `.env < .env.local < .env.${mode} < .env.${mode}.local < process environment`; expand variables; absent `NODE_ENV` means `development`, empty values remain explicit",
-      "julia": "Parse maps, `foldl(merge, ...)`, explicit expansion and immutable/read-only result",
       "family": "environment"
     },
     {
       "id": "F07",
       "contract": "Only missing dotenv files are skipped; publication waits for all reads; optional population restores only values still equal to this instance's write",
-      "julia": "Separate read plan, pure merge and conditional restoration records; serialize process-wide environment mutation",
       "family": "environment"
     },
     {
       "id": "F08",
       "contract": "Scheme, directory-prefix and fallback filesystem mounts; longest-prefix routing, duplicate rejection and owned unmount",
-      "julia": "Normalized location keys, route predicate/index and owned provider registration",
       "family": "filesystem"
     },
     {
       "id": "F09",
       "contract": "Scoped base locations, native paths/URLs/literal path components, encoded-character and platform-specific rules",
-      "julia": "Validated location constructors; pure normalization and ordered base composition",
       "family": "filesystem"
     },
     {
       "id": "F10",
       "contract": "File/directory references perform no I/O at creation; expose names/JSON; route on use so remount works",
-      "julia": "Small immutable references with location and service handle; serialization adapter",
       "family": "filesystem"
     },
     {
       "id": "F11",
       "contract": "File stream/bytes/text/JSON access; consumer-owned chunks, BOM handling and cancellation",
-      "julia": "Native `IO`, owned byte vectors/strings, JSON decoder; explicit borrowed-buffer alternative only as a different contract",
       "family": "filesystem"
     },
     {
       "id": "F12",
       "contract": "Nested slices use clamped zero-based half-open byte ranges, negative offsets from end, ties-to-even conversion; slice references are unwritable",
-      "julia": "Pure interval composition, translate once to Julia indexing; lazy range reference",
       "family": "filesystem"
     },
     {
       "id": "F13",
       "contract": "Native signed/unsigned range capabilities or bounded streaming fallback; empty ranges still observe opening failures",
-      "julia": "Capability dispatch, `seek` or task-owned skip/tail buffer",
       "family": "filesystem"
     },
     {
       "id": "F14",
       "contract": "Write strings/bytes/streams, consume a nonrepeatable source once, preserve source ownership, no implicit parent creation",
-      "julia": "`write`/`read!` and typed source adapters; acquisition/cleanup around an explicit stream transfer",
       "family": "filesystem"
     },
     {
       "id": "F15",
       "contract": "Exclusive create; conflicting entry includes dangling symlink; failed cleanup must preserve a foreign replacement",
-      "julia": "Native exclusive-open adapter plus creation identity token",
       "family": "filesystem"
     },
     {
       "id": "F16",
-      "contract": "Atomic whole-file replacement via provider or staged temporary file, mode preservation, bounded busy retries and temporary-file cleanup",
-      "julia": "Prepare/commit/cleanup plan with same-filesystem rename and explicit capability constraints",
-      "family": "filesystem"
+      "contract": "Atomic publication, mode preservation, and cleanup after a failed input stream",
+      "family": "filesystem",
+      "policy_difference": {
+        "busy_rename": {
+          "cordis": "retried",
+          "cordis_jl": "propagated after one attempt"
+        },
+        "compared": "uncontended atomic publication and stream-failure cleanup"
+      }
     },
     {
       "id": "F17",
       "contract": "Conditional stat/read/write with whole-file version token, even for a slice; fallback precheck has weaker guarantees; `exclusive + ifMatch` is rejected",
-      "julia": "Opaque version values; dispatch distinguishes atomic revision commit from metadata/precheck behavior",
       "family": "filesystem"
     },
     {
       "id": "F18",
       "contract": "Stat/access/exists, directory creation and typed listing; `exists` suppresses NotFound and NotADirectory",
-      "julia": "Base filesystem adapters and native iterators; preserve error distinctions at I/O boundary",
       "family": "filesystem"
     },
     {
       "id": "F19",
       "contract": "Rename/remove, force/recursive options, same-mount restrictions and symlink behavior; force removal suppresses only NotFound",
-      "julia": "Native operations behind an explicit guarantee/capability interface",
       "family": "filesystem"
     },
     {
       "id": "F20",
       "contract": "Same-mount or streamed cross-mount copy, recursive merge, optional dereference, mode handling and partial failure; no `ifMatch`; atomic directories/preserved symlinks unsupported; self/descendant copy rejected before I/O",
-      "julia": "Ordered traversal/fold over entry operations; distinguish mount identity from provider identity and preserve capability limits",
       "family": "filesystem"
     },
     {
       "id": "F21",
       "contract": "Symlink/readlink and provider realpath, dangling targets, cycle limits and mount-boundary rules",
-      "julia": "Native path/link adapter; retain storage-resolution order",
       "family": "filesystem"
     },
     {
       "id": "F22",
       "contract": "Watch ready/change/error, asynchronous late-ready delivery, independent registrations for identical functions, live removal and post-disposal suppression; listener failures reach error listeners, whose failures are logged",
-      "julia": "Scoped event source plus owned tokens and completion state; no recursive redistribution of error-listener failure",
       "family": "filesystem"
     },
     {
       "id": "F23",
       "contract": "Watches suspend without provider and reconnect on remount; ready fires once; staging files are filtered unless that exact file is explicitly watched",
-      "julia": "Route-change subscription and watcher state machine",
       "family": "filesystem"
     },
     {
       "id": "F24",
       "contract": "Predicate/ordered glob filters with negation, ancestor rules and reinclusion",
-      "julia": "Compiled predicates plus ordered fold; do not replace with unordered set membership",
       "family": "filesystem"
     },
     {
       "id": "F25",
       "contract": "Memory filesystem: initial tree, exact monotonically increasing versions, captured reads, copy-before-commit writes, native conditional commit",
-      "julia": "Owned tree/maps and synchronized publication; no links/modes unless deliberately extended",
       "family": "filesystem"
     },
     {
       "id": "F26",
       "contract": "Local filesystem: handles, links, modes, unsigned ranges, metadata-fingerprint versions, conditional checks and translated OS errors",
-      "julia": "Base file operations plus platform-specific capability adapter; fingerprint is not proof of equal contents",
       "family": "filesystem"
     },
     {
       "id": "F27",
       "contract": "Local reads handle FIFOs, pending-open cancellation, bounded consumption and invalid filename encodings",
-      "julia": "Native handle/stream kinds and task-owned buffers; close on all completed ownership paths",
       "family": "filesystem"
     },
     {
       "id": "F28",
       "contract": "Recursive local watching, filtering, parent watch for replacements, symlinks and special-file handling",
-      "julia": "Persistent `FileWatching` monitors plus a scoped manager; one `watch_file` call is insufficient",
       "family": "filesystem"
     },
     {
       "id": "F29",
       "contract": "Filesystem conformance package supplies capability-aware scenarios, not a production service",
-      "julia": "Translate operation scenarios into benchmark variants and observations; no conformance-test dependency",
       "family": "filesystem"
     },
     {
       "id": "H01",
       "contract": "URL/base/query resolution, standard methods and HTTP-to-WebSocket scheme conversion",
-      "julia": "URI values and pure normalization functions",
       "family": "http"
     },
     {
       "id": "H02",
       "contract": "Config/intercept/request precedence; extended headers merge while request resolution uses shallow precedence; redirect control and `keepAlive` forwarding",
-      "julia": "Typed records and explicit `merge` order; retain request-policy boundaries",
       "family": "http"
     },
     {
       "id": "H03",
       "contract": "Raw callable response versus get/delete/post/put/patch decoders and head headers; the five decoding helpers reject status by default, raw calls and head do not",
-      "julia": "HTTP.jl response plus typed decoder selection; preserve helper-specific validation",
       "family": "http"
     },
     {
       "id": "H04",
       "contract": "JSON/object encoding, bytes, forms/multipart and streaming request bodies; content-type defaulting",
-      "julia": "Julia JSON/parser package, byte vectors, `IO` and HTTP.jl encoders",
       "family": "http"
     },
     {
       "id": "H05",
       "contract": "Scoped decoder registry: JSON/text/bytes/blob/form/stream/SSE/headers, custom callable/name and content-type default selection; disposal deletes a name even if overwritten",
-      "julia": "Boundary lookup returning a concrete decoder; Julia-native outputs; preserve delete-by-name disposal",
       "family": "http"
     },
     {
       "id": "H06",
       "contract": "Fetch/WebSocket continuation middleware, custom transport and scoped configuration",
-      "julia": "Concrete middleware composition around a transport adapter",
       "family": "http"
     },
     {
       "id": "H07",
       "contract": "Caller cancellation, response-time timeout, status/timeout errors with cause/response",
-      "julia": "Explicit I/O completion/error protocol; preserve timeout phase in reference lane",
       "family": "http"
     },
     {
       "id": "H08",
       "contract": "GET-only file/data URL adapters, percent/base64 decoding",
-      "julia": "URI-scheme dispatch, filesystem adapter and Base64",
       "family": "http"
     },
     {
       "id": "H09",
       "contract": "Proxy factory registration and no-proxy matching for wildcard/domain/subdomain/port/IPv6; disposal deletes a name even if overwritten",
-      "julia": "Pure bypass predicate plus transport configuration; preserve delete-by-name disposal",
       "family": "http"
     },
     {
       "id": "H10",
       "contract": "WebSocket creation, headers/proxy, close-event cleanup and scoped normal close",
-      "julia": "HTTP.jl WebSockets with an owned connection record",
       "family": "http"
     },
     {
       "id": "H11",
       "contract": "SSE incremental UTF-8/line parser, split BOM/CRLF handling, multiline data, sticky ID/retry, invalid-field handling and blank-line dispatch",
-      "julia": "Incremental state fold or verified native SSE adapter; unfinished final event discarded and cancellation propagated",
       "family": "http"
     },
     {
       "id": "H12",
       "contract": "SOCKS4/4a/5/5h, plain `socks` alias for SOCKS5 with proxy DNS, DNS-location differences, credentials, existing socket and TLS wrapping",
-      "julia": "Native SOCKS4/4a and local-DNS SOCKS5 handshake; HTTP.jl for proxy-DNS SOCKS5/5h; wire observations verify credentials, supplied sockets and TLS",
       "family": "http"
     },
     {
       "id": "H13",
       "contract": "Server listen/close, port zero/range fallback, host/public URL and scoped prefix",
-      "julia": "HTTP.jl server and `Sockets`; validated listener policy with owned close",
       "family": "server"
     },
     {
       "id": "H14",
       "contract": "Method/string/parameter/wildcard/regex routes and scoped prefix; string-pattern parameters decode, regex routes expose captures; malformed path gives 400, a capture splitting an encoded character skips that route",
-      "julia": "Typed descriptors and pure compiled matchers with explicit decoding outcomes",
       "family": "server"
     },
     {
       "id": "H15",
       "contract": "Ordered middleware and request/route-check/route-request/upgrade hooks",
-      "julia": "Continuation composition with `foldr` for a bounded chain; route admission result is explicit",
       "family": "server"
     },
     {
       "id": "H16",
       "contract": "No-match/method/OPTIONS outcomes and Allow behavior, including vetoed routes; admission callbacks can run again in fallback Allow scanning",
-      "julia": "Pure route/method-set reduction consumes observed admission results; preserve callback timing/count before response construction",
       "family": "server"
     },
     {
       "id": "H17",
       "contract": "Per-method route interception, request body decoders/media negotiation and sync/async schema transformation",
-      "julia": "Normalized options and typed boundary validators; validation failures retain structured issues",
       "family": "server"
     },
     {
       "id": "H18",
       "contract": "Response claim, status/header preservation, replacing bodies, automatic content-type and multipart consistency",
-      "julia": "Explicit response builder and encoding policy",
       "family": "server"
     },
     {
       "id": "H19",
       "contract": "Response inspection tees/replays instead of consuming the final outgoing body",
-      "julia": "Owned replay/spool abstraction; measure copying and retained bytes",
       "family": "server"
     },
     {
       "id": "H20",
       "contract": "While a response is unclaimed, ordinary errors become 500 and schema failures 422; an already claimed response can survive handler failure",
-      "julia": "Error translation at the request boundary",
       "family": "server"
     },
     {
       "id": "H21",
       "contract": "Route disposal removes matching; WS route disposal closes clients; WS routes auto-accept without a handler, while a supplied handler must explicitly accept",
-      "julia": "Owned route/client registrations and deterministic close",
       "family": "server"
     },
     {
       "id": "H22",
       "contract": "Host ACL supports allow-all, loopback-only, exact/domain lists and per-route overrides; HTTP/WS veto falls through",
-      "julia": "Validated policy types, set membership and suffix predicates",
       "family": "server"
     },
     {
       "id": "H23",
       "contract": "HTTP POST body/content-type echo and text/binary WS echo",
-      "julia": "Native identity streaming adapters and useful complete-stack benchmark fixtures",
       "family": "server"
     },
     {
       "id": "H24",
       "contract": "Reverse-proxy target kinds and normalized containment while retaining original encoded path/query",
-      "julia": "Typed URI-target forms and pure containment transform",
       "family": "server"
     },
     {
       "id": "H25",
       "contract": "Proxy strips hop-by-hop headers; simultaneous source-to-target header mapping; forbidden mappings rejected",
-      "julia": "Set difference/filter and mapping from the unchanged source record",
       "family": "server"
     },
     {
       "id": "H26",
       "contract": "Proxy streaming/status preservation, explicit decompression-related header policy and optional origin isolation",
-      "julia": "Composed request/response policies around native transport",
       "family": "server"
     },
     {
       "id": "H27",
       "contract": "WebSocket proxy connects upstream before downstream acceptance and closes both endpoints coherently",
-      "julia": "Two owned endpoints plus close/error state transitions",
       "family": "server"
     },
     {
       "id": "H28",
       "contract": "Static serving: exact file, ordered extension fallback, directory indexes/redirects, MIME detection, disposition",
-      "julia": "Candidate iterator and ordered selection composed with filesystem references",
       "family": "server"
     },
     {
       "id": "H29",
       "contract": "Normalized request-URI containment, glob exclusion, fallthrough, status-preserving error pages and sniff-stream cleanup; configured error-page URLs bypass request-path locate/exclude checks",
-      "julia": "Pure path/filter policy before owned streaming; this does not establish physical filesystem confinement through symlinks",
       "family": "server"
     },
     {
       "id": "A01",
       "contract": "String or argv input; token reading, pushback, drain; ASCII and curly quotation marks",
-      "julia": "Token-span iterator and `SubString`; respect UTF-8 string indexing",
       "family": "cli"
     },
     {
       "id": "A02",
       "contract": "Required, optional, variadic and typed positional arguments",
-      "julia": "Immutable parameter descriptors; fold over tokens and ordered parameters",
       "family": "cli"
     },
     {
       "id": "A03",
       "contract": "String/text, booleans, finite numbers, integers, positive/natural integers, date, regex, enums and custom parsers",
-      "julia": "`parse`/`tryparse`, `Dates`, and typed parser callables; constraints validated at descriptor boundaries",
       "family": "cli"
     },
     {
       "id": "A04",
       "contract": "Owned commands, aliases, hidden/private aliases, root and nested command paths",
-      "julia": "One command registry component, path tuples/tree, and per-registration ownership tokens",
       "family": "cli"
     },
     {
       "id": "A05",
       "contract": "Short/long options, combined short options, equals syntax, repeated values, defaults and explicit negation",
-      "julia": "Precomputed name index; distinguish absent, supplied and explicitly negated values",
       "family": "cli"
     },
     {
       "id": "A06",
       "contract": "Synchronous/async actions and pre-execution bail interception",
-      "julia": "Ordinary typed callable or task result; reuse core event contracts",
       "family": "cli"
     },
     {
       "id": "A07",
       "contract": "Help, usage, descriptions, arguments, options, aliases and nested listings",
-      "julia": "Pure formatting from command metadata followed by an explicit `IO` write; sorting only for presentation",
       "family": "cli"
     },
     {
       "id": "A08",
       "contract": "Parse-error decoration and usage through `cli/error` middleware",
-      "julia": "Parse outcome plus separate formatting; use the same continuation protocol",
       "family": "cli"
     },
     {
       "id": "A09",
       "contract": "Version/run command, configuration URL, direct or daemon execution and loader-triggered initial argv",
-      "julia": "Thin native executable over a host component bundle",
       "family": "startup"
     },
     {
       "id": "A10",
       "contract": "Worker bootstrap with filesystem, loader, prelude and include components",
-      "julia": "Explicit host descriptor bundle; dependency readiness belongs to the same core",
       "family": "startup"
     },
     {
       "id": "A11",
       "contract": "Child-process supervision, IPC state, automatic restart policy and shared worker state",
-      "julia": "`Process`, pipes and a pure supervisor reducer",
       "family": "supervision"
     },
     {
       "id": "A12",
       "contract": "Heartbeats, unresponsive-worker deadline, graceful signal/disconnect exit and bounded shutdown",
-      "julia": "Native timers and completion events; process termination is host policy",
       "family": "supervision"
     },
     {
       "id": "P01",
       "contract": "Find project root; detect package-manager executable, version family and layout",
-      "julia": "Resolve a Julia project and toolchain; use the functional `Pkg` API",
       "family": "environment"
     },
     {
       "id": "P02",
       "contract": "npm/pnpm/Yarn Classic/Yarn Berry adapters and layout restrictions",
-      "julia": "Host-language substitution: `Project.toml`, `Manifest.toml`, UUID/package source identity; no npm-layout emulation",
       "family": "environment"
     },
     {
       "id": "P03",
       "contract": "Batched dependency add/update/remove and manifest formatting preservation; peer dependencies are outside this mutation path",
-      "julia": "Pure requested-project transformation followed by `Pkg` operations; presentation policy separate from semantics",
       "family": "environment"
     },
     {
       "id": "P04",
       "contract": "Serialize installation requests and continue after a failed request",
-      "julia": "One environment-owner task receiving typed requests",
       "family": "environment"
     },
     {
       "id": "P05",
       "contract": "Snapshot/diff installed packages, including transitive changes and local sources",
-      "julia": "Maps keyed by UUID plus version/source/tree/path identity; set difference and changed-record predicate",
       "family": "environment"
     },
     {
       "id": "P06",
       "contract": "Back up/restore manifest, locks and config with bytes, modes, symlinks and absent-file state",
-      "julia": "Explicit filesystem snapshot records; stage a new environment before publication",
       "family": "environment"
     },
     {
       "id": "P07",
       "contract": "Package-process output tails, environment cleanup, cancellation, inactivity timeout and process-tree termination",
-      "julia": "`Cmd`, process/pipes, bounded output storage and watchdog events",
       "family": "supervision"
     },
     {
       "id": "P08",
       "contract": "Template metadata/tag lookup, tarball download, extraction and project renaming",
-      "julia": "`Downloads`, `Tar`, `TOML`, and Julia-specific project templates",
       "family": "scaffolding"
     },
     {
       "id": "P09",
       "contract": "Existing-target handling, overwrite selection, optional Git/install/start; `--yes` skips install/start; production mode drops dev/workspace declarations",
-      "julia": "Pure scaffold plan with explicit host effects and Julia-specific environment selection",
       "family": "scaffolding"
     },
     {
       "id": "P10",
       "contract": "Conditional pinned-Yarn preparation and cached-tool bootstrap",
-      "julia": "Julia toolchain/environment preparation is an explicit host-language substitution",
       "family": "scaffolding"
     },
     {
       "id": "P11",
       "contract": "Download, registry, archive, descriptor and installation diagnostics",
-      "julia": "Typed boundary outcomes with cleanup of owned temporary resources",
       "family": "scaffolding"
     }
   ]

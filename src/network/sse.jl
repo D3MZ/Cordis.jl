@@ -1,4 +1,4 @@
-"A dispatched server-sent event. ID and retry survive event boundaries."
+
 struct ServerSentEvent
     event::String
     data::String
@@ -6,7 +6,6 @@ struct ServerSentEvent
     retry::Union{Nothing,Float64}
 end
 
-"Incremental byte parser; scanning bytes preserves split UTF-8 sequences and CRLF."
 mutable struct EventStreamParser
     line::Vector{UInt8}
     skip_lf::Bool
