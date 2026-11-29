@@ -251,7 +251,7 @@ const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
   ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
 const rowsText = rows.map(row => '| ' + [
   row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
-  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples), row.status,
+  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples),
 ].join(' | ') + ' |');
 const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'partial-witnesses' ? 'partial evidence' : 'evidence incomplete';
 const readme = [
@@ -264,8 +264,8 @@ const readme = [
   '### Structural dependencies and state ownership (DSM)', '',
   '![Structural dependencies and state ownership](benchmark/results/architecture.svg)', '',
   '## Performance', '',
-  '| ID | Measured operation | Cordis.jl median (ns) | Cordis median (ns) | Cordis / Cordis.jl | Julia bytes | Julia allocations | Samples (Julia / Cordis) | Status |',
-  '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
+  '| ID | Measured operation | Cordis.jl median (ns) | Cordis median (ns) | Cordis / Cordis.jl | Julia bytes | Julia allocations | Samples (Julia / Cordis) |',
+  '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
   ...rowsText, '',
 ].join('\n');
 await persist(resolve(repositoryRoot, 'README.md'), readme);
