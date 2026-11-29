@@ -1,6 +1,6 @@
 const escapeXml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-function matrixPanel(matrix, labels, title, subtitle, x, y, pitch, left, columns = labels, unexpected = () => false) {
+function matrixPanel(matrix, labels, title, subtitle, x, y, pitch, left, columns = labels, unexpected = () => false, uncertain = () => false) {
   const top = y + 64;
   const output = [
     '<text class="heading" x="' + x + '" y="' + (y + 18) + '">' + escapeXml(title) + '</text>',
@@ -12,8 +12,11 @@ function matrixPanel(matrix, labels, title, subtitle, x, y, pitch, left, columns
     columns.forEach((columnLabel, column) => {
       const count = matrix[row][column];
       const diagonal = row === column;
-      const fill = count ? (unexpected(row, column) ? '#ad3434' : diagonal ? '#1d293b' : '#3e73a3') : '#ffffff';
-      output.push('<rect x="' + (x + left + column * pitch) + '" y="' + (top + row * pitch) + '" width="' + pitch + '" height="' + pitch + '" fill="' + fill + '" stroke="#dde3e9" stroke-width="0.6"><title>' + escapeXml(label + ' ← ' + columnLabel + ': ' + count) + '</title></rect>');
+      const unknown = count === null;
+      const fill = unknown ? '#e3e7ec' : uncertain(row, column) ? '#f1d18a' : count ? (unexpected(row, column) ? '#ad3434' : diagonal ? '#1d293b' : '#3e73a3') : '#ffffff';
+      const cellX = x + left + column * pitch, cellY = top + row * pitch;
+      output.push('<rect x="' + cellX + '" y="' + cellY + '" width="' + pitch + '" height="' + pitch + '" fill="' + fill + '" stroke="#dde3e9" stroke-width="0.6"><title>' + escapeXml(label + ' ← ' + columnLabel + ': ' + (unknown ? 'unverified' : count)) + '</title></rect>');
+      if (unknown || uncertain(row, column)) output.push('<text class="number" x="' + (cellX + pitch / 2) + '" y="' + (cellY + pitch / 2 + 3) + '" text-anchor="middle">' + (unknown ? '?' : count) + '</text>');
     });
   });
   columns.forEach((label, column) => output.push('<text class="number" x="' + (x + left + column * pitch + pitch / 2) + '" y="' + (top - 8) + '" text-anchor="middle"><title>' + escapeXml(label) + '</title>' + (column + 1) + '</text>'));
@@ -39,17 +42,38 @@ export function architectureSvg(report) {
     const row = features.indexOf(write.feature), column = features.indexOf(write.owner);
     if (row >= 0 && column >= 0) ownership[row][column] += 1;
   }
-  const pitch = 13, left = 155, panelWidth = left + features.length * pitch + 28;
+  const coverage = new Map(snapshot.ownership_coverage.map(row => [row.feature, row]));
+  ownership.forEach((row, index) => row.push(coverage.get(features[index]).unresolved));
+  const pitch = 13, left = 155, panelWidth = left + (features.length + 1) * pitch + 28;
   const height = 154 + features.length * pitch, width = 2 * panelWidth + 40;
   const summary = snapshot.summary;
   const text = [
     '<text class="title" x="20" y="29">Feature ownership and dependencies</text>',
-    '<text class="note" x="20" y="48">Rows receive changes or consume columns. Dark cells are local ownership; blue cells are cross-feature relations.</text>',
-    matrixPanel(ownership, features, 'Resolved state ownership', summary.foreign_field_mutations + ' foreign writes · ' + summary.private_cross_feature_references + ' private cross-feature references', 20, 58, pitch, left),
+    '<text class="note" x="20" y="48">Static candidates only. Blank cells mean no resolved relation; they do not establish independence.</text>',
+    matrixPanel(ownership, features, 'Static ownership candidates', summary.foreign_field_mutations + ' resolved foreign candidates · final amber column = unresolved', 20, 58, pitch, left, [...features, 'Unresolved'], (row, column) => row !== column && column < features.length, (_, column) => column === features.length),
     matrixPanel(snapshot.dependency_matrix, features, 'Source dependencies', summary.declared_cross_feature_references + ' declared references · ' + summary.private_cross_feature_references + ' private references', 20 + panelWidth, 58, pitch, left),
-    '<text class="note" x="20" y="' + (height - 16) + '">' + summary.owned_field_mutations + ' owned writes · ' + summary.unresolved_field_mutations + ' statically unresolved writes · ' + features.length + ' features · ' + summary.files + ' source files</text>',
+    '<text class="note" x="20" y="' + (height - 16) + '">' + summary.owned_field_mutations + ' owned candidates · ' + summary.unresolved_field_mutations + ' unresolved · ' + features.length + ' features · ' + summary.files + ' files. Reviewed runtime and external dependencies are reported separately.</text>',
   ];
   return svg(width, height, 'Source ownership and dependencies', text.join('\n'));
+}
+
+export function substitutionSvg(report) {
+  const features = report.feature_names;
+  const pitch = 17, left = 165, offset = 520, width = 1240, height = 190 + features.length * pitch;
+  const declared = report.declared_coupling;
+  const unexpected = (row, column) => row !== column && !declared.some(edge => edge.requirement === report.requirements[row] && edge.parameter === report.parameters[column]);
+  const text = [
+    '<text class="title" x="20" y="30">Feature substitution coverage</text>',
+    '<text class="note" x="20" y="50">Each cell refers only to the specified fixture and observed contract. A finite witness does not establish independence for a whole feature family.</text>',
+    matrixPanel(report.observation_matrix, report.requirements, 'Parameter matrix: authoritative', 'Change = filled; measured unchanged = white', 20, 63, 24, left, report.parameters, unexpected),
+    '<text class="note" x="20" y="455">Blue off-diagonal cell: service parameter changes its declared consumer.</text>',
+    '<text class="note" x="20" y="477">Equal-contract memory-to-local provider substitution is a separate witness.</text>',
+    '<text class="note" x="20" y="499">Its independently seeded fixtures do not test data migration.</text>',
+    matrixPanel(report.feature_matrix, features, 'Family rollup: measured or unverified', 'Filled = change · white = unchanged · gray ? = unverified', offset, 63, pitch, left),
+    '<text class="note" x="20" y="' + (height - 35) + '">Rows: observed feature contracts. Columns: independently substituted feature parameters.</text>',
+    '<text class="note" x="20" y="' + (height - 16) + '">The family rollup takes the maximum over measured contracts; it cannot display the service-to-consumer effect inside one family.</text>',
+  ];
+  return svg(width, height, 'Measured feature substitutions with explicit unknown cells', text.join('\n'));
 }
 export function axiomaticSvg(report) {
   const count = report.requirements.length, pitch = 38, left = 164;

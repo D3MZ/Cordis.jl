@@ -89,6 +89,21 @@ jobs:
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/paper.jl 2>&1 | tee benchmark/results/paper.log
+      - name: Check cross-feature substitutions
+        id: substitution
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/substitution.jl 2>&1 | tee benchmark/results/substitution.log
+      - name: Verify reviewed ownership findings
+        id: ownershipreview
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/ownership-review.jl 2>&1 | tee benchmark/results/ownership-review.log
+      - name: Reject misleading or incomplete evidence
+        id: evidencechecks
+        if: always()
+        continue-on-error: true
+        run: node benchmark/evidence-fixtures.mjs
       - name: Compare observations and publishable measurements
         id: report
         if: always()

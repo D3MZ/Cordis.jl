@@ -1,0 +1,257 @@
+{
+  "source_revision": "7418536ecd710ebfc4b1cb342c7bd7722fb07eb8",
+  "report_generated_at": "2026-11-29T08:23:26.899Z",
+  "candidate_count": 400,
+  "unresolved_count": 248,
+  "groups": [
+    {
+      "feature": "Text",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Project metadata",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Context and services",
+      "unresolved": 39,
+      "analysis_limits": {
+        "local_constructor": 2,
+        "return_value": 4,
+        "untyped_argument": 31,
+        "dynamic_field": 1,
+        "union_parametric_field": 1
+      }
+    },
+    {
+      "feature": "Lifecycle",
+      "unresolved": 19,
+      "analysis_limits": {
+        "untyped_argument": 16,
+        "callable_receiver_alias": 1,
+        "declared_any_field_chain": 1,
+        "local_constructor": 1
+      }
+    },
+    {
+      "feature": "Events",
+      "unresolved": 1,
+      "analysis_limits": {
+        "untyped_argument": 1
+      }
+    },
+    {
+      "feature": "Logging",
+      "unresolved": 8,
+      "analysis_limits": {
+        "untyped_argument": 2,
+        "return_value": 5,
+        "local_constructor": 1
+      }
+    },
+    {
+      "feature": "Timers",
+      "unresolved": 12,
+      "analysis_limits": {
+        "local_constructor": 5,
+        "callback_parameter": 1,
+        "untyped_argument": 5,
+        "callable_receiver": 1
+      }
+    },
+    {
+      "feature": "Environment",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Filesystem",
+      "unresolved": 19,
+      "analysis_limits": {
+        "callback_parameter": 4,
+        "local_constructor": 1,
+        "untyped_argument": 14
+      }
+    },
+    {
+      "feature": "Local provider",
+      "unresolved": 2,
+      "analysis_limits": {
+        "untyped_argument": 2
+      }
+    },
+    {
+      "feature": "Memory provider",
+      "unresolved": 7,
+      "analysis_limits": {
+        "local_constructor": 1,
+        "destructured_return_value": 2,
+        "untyped_argument": 4
+      }
+    },
+    {
+      "feature": "File watching",
+      "unresolved": 15,
+      "analysis_limits": {
+        "callable_receiver": 2,
+        "untyped_argument": 7,
+        "local_constructor": 4,
+        "local_namedtuple": 2
+      }
+    },
+    {
+      "feature": "Glob matching",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Atomic publication",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Loader",
+      "unresolved": 39,
+      "analysis_limits": {
+        "untyped_argument": 28,
+        "return_value": 5,
+        "loop_parameter": 1,
+        "untyped_field_alias": 3,
+        "overloaded_mutator_false_positive": 1,
+        "dynamic_field": 1
+      }
+    },
+    {
+      "feature": "Configuration journal",
+      "unresolved": 15,
+      "analysis_limits": {
+        "return_value": 1,
+        "untyped_argument": 13,
+        "local_constructor": 1
+      }
+    },
+    {
+      "feature": "Include source",
+      "unresolved": 25,
+      "analysis_limits": {
+        "local_constructor": 1,
+        "untyped_argument": 22,
+        "external_constructor": 2
+      }
+    },
+    {
+      "feature": "Hot replacement",
+      "unresolved": 9,
+      "analysis_limits": {
+        "untyped_argument": 5,
+        "local_constructor": 1,
+        "callback_parameter": 3
+      }
+    },
+    {
+      "feature": "CLI",
+      "unresolved": 3,
+      "analysis_limits": {
+        "local_constructor": 1,
+        "declared_any_field_alias": 2
+      }
+    },
+    {
+      "feature": "Supervision",
+      "unresolved": 6,
+      "analysis_limits": {
+        "untyped_argument": 5,
+        "local_constructor": 1
+      }
+    },
+    {
+      "feature": "Packages",
+      "unresolved": 4,
+      "analysis_limits": {
+        "untyped_argument": 3,
+        "local_constructor": 1
+      }
+    },
+    {
+      "feature": "HTTP messages",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "HTTP client",
+      "unresolved": 3,
+      "analysis_limits": {
+        "callable_receiver": 1,
+        "untyped_argument": 1,
+        "callback_return_value": 1
+      }
+    },
+    {
+      "feature": "WebSockets",
+      "unresolved": 2,
+      "analysis_limits": {
+        "external_untyped_argument": 2
+      }
+    },
+    {
+      "feature": "SOCKS",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "HTTP server",
+      "unresolved": 14,
+      "analysis_limits": {
+        "dynamic_field": 1,
+        "local_constructor": 5,
+        "untyped_argument": 7,
+        "callback_parameter": 1
+      }
+    },
+    {
+      "feature": "Proxy",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "SSE",
+      "unresolved": 6,
+      "analysis_limits": {
+        "untyped_argument": 6
+      }
+    },
+    {
+      "feature": "MIME",
+      "unresolved": 0,
+      "analysis_limits": {}
+    },
+    {
+      "feature": "Static files",
+      "unresolved": 0,
+      "analysis_limits": {}
+    }
+  ],
+  "analysis_limit_counts": {
+    "local_constructor": 26,
+    "declared_any_field_alias": 2,
+    "untyped_argument": 172,
+    "return_value": 15,
+    "dynamic_field": 3,
+    "union_parametric_field": 1,
+    "callable_receiver_alias": 1,
+    "declared_any_field_chain": 1,
+    "callback_parameter": 9,
+    "destructured_return_value": 2,
+    "callable_receiver": 4,
+    "local_namedtuple": 2,
+    "loop_parameter": 1,
+    "untyped_field_alias": 3,
+    "overloaded_mutator_false_positive": 1,
+    "external_constructor": 2,
+    "callback_return_value": 1,
+    "external_untyped_argument": 2
+  },
+  "scope": "Source review of original unresolved candidates; explanatory categories are not type proofs and are not recomputed current-source counts."
+}

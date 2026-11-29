@@ -3,7 +3,8 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
-import { architectureSvg, axiomaticSvg, unavailableSvg } from './architecture-svg.mjs';
+import { architectureSvg, axiomaticSvg, substitutionSvg, unavailableSvg } from './architecture-svg.mjs';
+import { verifyEvidence } from './evidence.mjs';
 
 const benchmarkRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = dirname(benchmarkRoot);
@@ -94,11 +95,13 @@ const architecture = await readJson(process.env.CORDIS_ARCHITECTURE_RESULTS ?? r
 const paper = await readJson(process.env.CORDIS_PAPER_RESULTS ?? resolve(resultsRoot, 'paper.json'), 'Paper observations');
 const isolation = await readJson(process.env.CORDIS_ISOLATION_RESULTS ?? resolve(resultsRoot, 'isolation.json'), 'Ownership observations');
 const kernels = await readJson(process.env.CORDIS_KERNEL_RESULTS ?? resolve(resultsRoot, 'kernels.json'), 'Allocation kernels');
+const substitution = await readJson(process.env.CORDIS_SUBSTITUTION_RESULTS ?? resolve(resultsRoot, 'substitution.json'), 'Cross-feature substitutions');
+const ownershipReview = await readJson(process.env.CORDIS_OWNERSHIP_REVIEW_RESULTS ?? resolve(resultsRoot, 'ownership-review.json'), 'Reviewed ownership findings');
 if (process.env.GITHUB_ACTIONS === 'true') {
   let steps;
   try { steps = JSON.parse(process.env.CORDIS_BENCHMARK_STEPS ?? 'null'); }
   catch (error) { errors.push('Workflow outcomes: ' + error.message); }
-  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper']) {
+  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper', 'substitution', 'ownershipreview', 'evidencechecks']) {
     if (steps?.[name]?.outcome !== 'success') errors.push('Workflow step did not succeed: ' + name);
   }
 }
@@ -176,7 +179,6 @@ for (const [name, row] of genericity) {
 }
 if (new Set([...genericity.values()].map(row => row?.value_type)).size !== 5) errors.push('Generic replacement does not cover five distinct value types');
 const matrix = paper?.observation_matrix;
-const matrixSize = paper?.requirements?.length;
 const expectedMatrix = requirements.map((_, row) => requirements.map((_, column) => Number(row === column || (row === 4 && column === 0))));
 if (!isDeepStrictEqual(paper?.requirements, requirements) || !isDeepStrictEqual(paper?.parameters, requirements)) errors.push('FR-DP inventory is incomplete or reordered');
 if (!isDeepStrictEqual(paper?.declared_coupling, [{ requirement: 'Declared consumer', parameter: 'Service value' }])) errors.push('FR-DP declared dependency differs');
@@ -200,9 +202,18 @@ for (const [name, observation] of Object.entries(kernelObservations)) {
   if (!isDeepStrictEqual(row?.observation, observation) || !measuredTiming(row) || !nonnegativeInteger(row?.allocation_bytes) || !nonnegativeInteger(row?.allocations) ||
     row?.allocation_policy !== policy || (zero && (row.allocation_bytes !== 0 || row.allocations !== 0))) errors.push('Allocation kernel: ' + name + ' failed or is unmeasured');
 }
+let evidence = { independence_status: 'evidence-incomplete', universal_independence_demonstrated: false };
+try {
+  const verified = verifyEvidence({ substitution, review: ownershipReview, architecture: current, features: manifest.features.map(feature => feature.name), revision: julia?.revision });
+  errors.push(...verified.errors);
+  evidence = verified.summary;
+} catch (error) {
+  errors.push('Architectural evidence: ' + error.message);
+}
 const diagrams = [
   ['architecture.svg', 'Source ownership and dependencies', () => architectureSvg(architecture)],
   ['axioms.svg', 'Measured FR–DP responses', () => axiomaticSvg(paper)],
+  ['substitution.svg', 'Feature substitution coverage', () => substitutionSvg(substitution)],
 ].map(([filename, title, render]) => {
   try { return [filename, render()]; }
   catch (error) {
@@ -223,10 +234,11 @@ const generatedAt = new Date().toISOString();
 const workflowUrl = process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY
   ? (process.env.GITHUB_SERVER_URL ?? 'https://github.com') + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID : null;
 const report = {
-  schema_version: 3, generated_at: generatedAt, source_revision: sourceRevision, reference_commit: referenceCommit,
+  schema_version: 4, generated_at: generatedAt, source_revision: sourceRevision, reference_commit: referenceCommit,
   reference_version: inventory?.reference_version, workflow_url: workflowUrl, status, counts, errors,
   runtimes: { julia: { ...julia, features: undefined }, cordis: { ...cordis, features: undefined } },
   features: rows, architecture: architecture && { ...architecture, after: current && { ...current, definitions: undefined } }, axioms: paper, isolation, kernels,
+  substitution, ownership_review: ownershipReview, evidence,
 };
 await persist(resolve(resultsRoot, 'latest.json'), JSON.stringify(report, null, 2) + '\n');
 for (const [filename, contents] of diagrams) await persist(resolve(resultsRoot, filename), contents);
@@ -241,15 +253,31 @@ const rowsText = rows.map(row => '| ' + [
   row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
   ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples), row.status,
 ].join(' | ') + ' |');
+const coverageText = (current?.ownership_coverage ?? []).map(row => {
+  const baseline = ownershipReview?.baseline?.groups?.find(group => group.feature === row.feature);
+  const coverage = substitution?.coverage?.find(group => group.feature === row.feature);
+  return '| ' + [cell(row.feature), number(row.owned), number(row.foreign), number(baseline?.unresolved) + ' → ' + number(row.unresolved),
+    coverage?.status === 'witnessed' ? coverage.cases.map(cell).join(', ') : 'unverified'].join(' | ') + ' |';
+});
 const readme = [
   '# Benchmarks', '',
   'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : ''), '',
   cell(julia?.version) + ' / Node ' + cell(cordis?.version) + ' · ' + cell(julia?.machine?.cpu) + ' · one execution thread · GC enabled.', '',
   'Median ns per complete operation, including acquisition, cleanup, child-process startup, fresh-module compilation, and requested waits. Parent benchmark startup and warmup are excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia parent process; Node and child-process allocations are unavailable. Samples = Julia / Cordis; the Julia time budget extends to collect at least ' + cell(julia?.parameters?.minimum_samples) + ' observations.', '',
   '## Axiomatic checks', '',
+  'Evidence validation: **' + status + '**. Architectural independence: **' + cell(evidence.independence_status) + '**. Passing checks validate the listed observations; they do not certify independence across every feature.', '',
+  'The original five-parameter matrix is preserved. The extended suite exercises ' + cell(evidence.measured_parameters) + ' parameters in one composed fixture, with ' + cell(evidence.measured_fr_dp_cells) + ' before/after FR–DP comparisons and a deliberately coupled negative control. A separate equal-contract memory-to-local provider swap checks read, byte slice, write, directory listing, sibling observations, identities and cleanup. These are finite witnesses in ' + cell(evidence.witnessed_feature_families) + '/' + cell(current?.features?.length) + ' feature families.', '',
+  '![Feature substitution coverage](benchmark/results/substitution.svg)', '',
+  'Matrix cells: **1** = observed change; **0** = measured unchanged; **?** / JSON `null` = unverified. The raw parameter matrix retains the declared service-to-consumer effect. The feature rollup takes the maximum over participating contracts and cannot show that same-family edge; provider substitution remains a separate witness. Configuration/input changes do not substitute entire library modules. The source dependency matrix is a separate structural measurement.', '',
   '![Measured FR–DP responses](benchmark/results/axioms.svg)', '',
   '![Source ownership and dependencies](benchmark/results/architecture.svg)', '',
-  'Observed replacement behavior covers ' + matrixSize + ' parameters. Source inspection covers ' + cell(current?.summary?.files) + ' files and ' + cell(current?.features?.length) + ' features; ' + cell(current?.summary?.unresolved_field_mutations) + ' mutations remain statically unresolved. [Raw evidence](benchmark/results/latest.json).', '',
+  'Source inspection covers ' + cell(current?.summary?.files) + ' files and ' + cell(current?.features?.length) + ' features: ' + cell(current?.summary?.field_mutations) + ' syntactic mutation candidates, ' + cell(current?.summary?.owned_field_mutations) + ' resolved as owned, ' + cell(current?.summary?.foreign_field_mutations) + ' resolved as foreign, and ' + cell(current?.summary?.unresolved_field_mutations) + ' unresolved. Constructors, stable local aliases and declared field types supply receiver evidence; unknown calls, rebinding, dynamic owners, overloaded properties and ambiguous mutator dispatch limit the analysis. Candidate counts include a reviewed `replace!` false positive and do not count every runtime mutation.', '',
+  '**Reviewed coupling:** the native HTTP client path writes `HTTPResponse.config`, owned by HTTP messages. This remains a conservative static unknown and is demonstrated separately by object/config identity observations. Include source depends on `YAML.Resolver.implicit_resolvers`; the pinned dependency creates separate resolver tables. The WebSocket adapter depends on HTTP close-state fields and internal helpers; its review uses source and type reflection, not a replacement or close-handshake test. None of these dependencies is reclassified as independent to make the report pass.', '',
+  '`registercommand!` now resolves its constructed `CommandSpec` before `command.handle` is assigned. The public alias registration/cleanup witness succeeds, while `alias!` retains its `CommandSpec.owner::Any` boundary as statically unresolved. Each candidate has a resolution reason and evidence trace in the [raw report](benchmark/results/latest.json).', '',
+  '| Feature family | Static owned | Static foreign | Unresolved: prior → current | Direct behavioral witnesses |',
+  '| --- | ---: | ---: | ---: | --- |',
+  ...coverageText, '',
+  'Unverified families: ' + (evidence.unverified_feature_families ?? []).map(cell).join(', ') + '. A witnessed family still has untested operations, inputs and consumers. Field-owner overrides, reviewed external representation dependencies and the original audit categories remain explicit in the raw evidence.', '',
   '## All features', '',
   '| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Samples | Status |',
   '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',

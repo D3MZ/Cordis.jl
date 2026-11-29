@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const allowedEvents = new Set(['push', 'workflow_dispatch']);
-const files = ['README.md', 'benchmark/results/latest.json', 'benchmark/results/architecture.svg', 'benchmark/results/axioms.svg'];
+const files = ['README.md', 'benchmark/results/latest.json', 'benchmark/results/architecture.svg', 'benchmark/results/axioms.svg', 'benchmark/results/substitution.svg'];
 const gitEnvironment = { ...process.env };
 if (process.env.GITHUB_TOKEN) {
   const host = new URL(process.env.GITHUB_SERVER_URL ?? 'https://github.com').host;

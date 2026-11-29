@@ -13,7 +13,7 @@ expressionname(value) = string(value)
 function expressionname(value::Expr)
     if value.head === :.
         join(expressionname.(value.args), ".")
-    elseif value.head in (:where, :(::), :curly, :(<:))
+    elseif value.head in (:where, :(::), :curly, :(<:), :(>:))
         expressionname(first(value.args))
     elseif value.head === :call
         expressionname(first(value.args))
@@ -44,13 +44,13 @@ function argumentnames(value)
 end
 
 function parameters(value::Expr)
-    value.head === :call ? union(Set{String}(), argumentnames.(value.args[2:end])...) : parameters(first(value.args))
+    value.head === :call ? union(first(value.args) isa Expr ? argumentnames(first(value.args)) : Set{String}(), argumentnames.(value.args[2:end])...) : parameters(first(value.args))
 end
 parameters(value) = Set{String}()
 
 function localnames(value)
     if value isa Expr
-        own = value.head in (:(=), :for, :generator, :->) ? argumentnames(first(value.args)) : Set{String}()
+        own = isdefinition(value) ? Set((expressionname(signature(value)),)) : value.head in (:(=), :for, :generator, :->) ? argumentnames(first(value.args)) : Set{String}()
         union(own, localnames.(value.args)...)
     else
         Set{String}()
@@ -125,7 +125,7 @@ function argumenttypes(value::Expr)
     if value.head === :(::) && length(value.args) == 2 && first(value.args) isa Symbol
         Dict(string(first(value.args)) => string(last(value.args)))
     elseif value.head === :call
-        merge(Dict{String,String}(), argumenttypes.(value.args[2:end])...)
+        merge(Dict{String,String}(), argumenttypes.(value.args)...)
     elseif value.head in (:where, :kw, :(...), :(::))
         argumenttypes(first(value.args))
     elseif value.head in (:parameters, :tuple, :macrocall)
@@ -160,25 +160,33 @@ function mutationtargets(value::Expr)
         reduce(vcat, mutationtargets.(value.args); init=Any[])
     else
         path = fieldpath(value)
-        isnothing(path) || isempty(path.fields) ? Any[] : [path]
+        isnothing(path) || isempty(path.fields) ? Any[] : [(; path..., expression=value)]
     end
 end
 
 mutationrecords(value) = Any[]
-function mutationrecords(value::Expr)
+function directmutations(value::Expr)
     own = Any[]
     if value.head in (:(=), :+=, :-=, :*=, :/=, :(.=))
-        append!(own, [(; target..., operation=string(value.head)) for target in mutationtargets(first(value.args))])
+        append!(own, [(; target..., operation=string(value.head), callee="") for target in mutationtargets(first(value.args))])
     elseif value.head === :call && length(value.args) >= 2
         operation = last(split(expressionname(first(value.args)), '.'))
         if operation in MUTATING_OPERATIONS
             position = operation in ("filter!", "replace!") ? 3 : 2
-            length(value.args) >= position && append!(own, [(; target..., operation) for target in mutationtargets(value.args[position])])
+            length(value.args) >= position && append!(own, [(; target..., operation, callee=expressionname(first(value.args))) for target in mutationtargets(value.args[position])])
         elseif operation == "setfield!" && length(value.args) >= 4
-            append!(own, [(; target..., operation) for target in mutationtargets(Expr(:., value.args[2], value.args[3]))])
+            append!(own, [(; target..., operation, callee=expressionname(first(value.args))) for target in mutationtargets(Expr(:., value.args[2], value.args[3]))])
         end
     end
-    unique(reduce(vcat, mutationrecords.(value.args); init=own))
+    own
+end
+
+mutationkey(mutation) = (; mutation.root, mutation.fields, mutation.operation)
+mutationrecords(value::Expr) = unique(reduce(vcat, mutationrecords.(value.args); init=mutationkey.(directmutations(value))))
+
+typeparamnames(value) = Set{String}()
+function typeparamnames(value::Expr)
+    value.head in (:where, :curly) ? union(Set(expressionname.(value.args[2:end])), typeparamnames(first(value.args))) : value.head in (:(::), :(<:)) ? typeparamnames(first(value.args)) : Set{String}()
 end
 
 typerecords(value, file) = Any[]
@@ -189,7 +197,7 @@ function typerecords(value::Expr, file)
             field isa Symbol && (fields[string(field)] = "Any")
             field isa Expr && field.head === :(::) && (fields[expressionname(first(field.args))] = string(last(field.args)))
         end
-        [(; name=expressionname(value.args[2]), file, feature=get(ARCHITECTURE_OWNERS, file, "Composition"), fields)]
+        [(; name=expressionname(value.args[2]), file, feature=get(ARCHITECTURE_OWNERS, file, "Composition"), fields, type_parameters=sort!(collect(typeparamnames(value.args[2]))), inner_constructor=any(isdefinition, last(value.args).args))]
     else
         reduce(vcat, (typerecords(child, file) for child in value.args); init=Any[])
     end
@@ -197,23 +205,191 @@ end
 
 const FIELD_OWNERS = Dict(("Fiber", field) => "Lifecycle" for field in ("uid", "state", "revision", "target", "epoch", "effects", "task", "error"))
 
-function fieldownership(record, mutation, types)
-    current = get(record.argument_types, mutation.root, "Any")
-    receiver = current
-    for field in mutation.fields
-        receiver = current
-        current = haskey(types, receiver) ? get(types[receiver].fields, field, "Any") : "Any"
+receiver(type, resolution, evidence=String[]) = (; type, resolution, evidence)
+unknownreceiver(resolution, evidence=String[]) = receiver("Any", resolution, evidence)
+typename(type) = expressionname(Meta.parse(type))
+
+function assignednames(value)
+    if value isa Expr
+        own = endswith(string(value.head), "=") && !iscallsignature(first(value.args)) ? collect(argumentnames(first(value.args))) : String[]
+        reduce(vcat, assignednames.(value.args); init=own)
+    else
+        String[]
     end
-    field = last(mutation.fields)
-    known = haskey(types, receiver) && haskey(types[receiver].fields, field)
-    owner = known ? get(FIELD_OWNERS, (receiver, field), types[receiver].feature) : nothing
-    (; record.feature, record.file, record.line, definition=record.name, mutation.root, mutation.fields, mutation.operation,
-        receiver_type=receiver, owner, status=isnothing(owner) ? "unresolved" : owner == record.feature ? "owned" : "foreign")
 end
 
-function ownershiprecords(sources, records)
-    types = Dict(record.name => record for source in sources for record in typerecords(source.tree, source.file))
-    [fieldownership(record, mutation, types) for record in records for mutation in record.mutations]
+function parameterlist(value)
+    value isa Expr && value.head === :call ? filter(argument -> !(argument isa Expr && argument.head === :parameters), value.args[2:end]) : parameterlist(first(value.args))
+end
+
+function acceptsarity(value, arity)
+    arguments = parameterlist(signature(value))
+    required = count(argument -> !(argument isa Expr && argument.head in (:kw, :(...))), arguments)
+    maximum = any(argument -> argument isa Expr && argument.head === :(...), arguments) ? typemax(Int) : length(arguments)
+    required <= arity <= maximum
+end
+
+function constructormethods(value)
+    isdefinition(value) ? [value] : value isa Expr ? reduce(vcat, constructormethods.(value.args); init=Any[]) : Any[]
+end
+
+function constructorname(value)
+    declaration = signature(value)
+    parameters = typeparamnames(declaration)
+    while declaration isa Expr && declaration.head in (:where, :(::))
+        declaration = first(declaration.args)
+    end
+    callable = declaration isa Expr && declaration.head === :call ? first(declaration.args) : declaration
+    type = callable isa Expr && callable.head === :(::) ? last(callable.args) : nothing
+    if type isa Expr && type.head === :curly && expressionname(first(type.args)) in ("Type", "Core.Type", "Base.Type")
+        name = expressionname(type.args[2])
+        name in parameters ? "*" : name
+    else
+        expressionname(type) in ("Type", "Core.Type", "Base.Type") ? "*" : expressionname(declaration)
+    end
+end
+
+function ownershiptypes(sources)
+    methods = [method for source in sources for method in constructormethods(source.tree)]
+    Dict(record.name => merge(record, (; default_constructor=!record.inner_constructor && !any(method -> constructorname(method) in (record.name, "*") && acceptsarity(method, length(record.fields)), methods)))
+         for source in sources for record in typerecords(source.tree, source.file))
+end
+
+function receiverproof(value, environment, types, shadowed)
+    if value isa Symbol
+        get(environment, string(value), unknownreceiver("untyped-root", [string(value)]))
+    elseif value isa Expr && value.head === :(::)
+        type = string(last(value.args))
+        typename(type) in shadowed ? unknownreceiver("shadowed-type", [string(value)]) : receiver(type, "type-assertion", [string(value)])
+    elseif value isa Expr && value.head === :ref
+        unknownreceiver("indexed-receiver", [string(value)])
+    elseif value isa Expr && value.head === :call
+        name = expressionname(first(value.args))
+        arguments = value.args[2:end]
+        if name in ("getfield", "Core.getfield", "Base.getfield") && length(arguments) >= 2
+            receiverproof(Expr(:., arguments[1], arguments[2]), environment, types, shadowed)
+        elseif haskey(types, name) && !(name in shadowed) && types[name].default_constructor && length(arguments) == length(types[name].fields) && all(argument -> !(argument isa Expr && argument.head in (:parameters, :(...))), arguments)
+            receiver(name, "local-constructor", ["default positional constructor " * name])
+        else
+            unknownreceiver("unknown-call-return", ["call " * name])
+        end
+    elseif value isa Expr && value.head === :.
+        previous = receiverproof(first(value.args), environment, types, shadowed)
+        field = last(value.args)
+        name = field isa QuoteNode ? expressionname(field) : ""
+        current = get(types, typename(previous.type), nothing)
+        if isempty(name)
+            unknownreceiver("dynamic-field", [previous.evidence; string(value)])
+        elseif isnothing(current) || !haskey(current.fields, name)
+            unknownreceiver(previous.type == "Any" ? previous.resolution : "external-or-abstract-type", [previous.evidence; string(value)])
+        else
+            type = current.fields[name]
+            typename(type) in current.type_parameters ? unknownreceiver("type-parameter", [previous.evidence; current.name * "." * name * "::" * type]) : receiver(type, type == "Any" ? "dynamic-field-type" : "declared-field-type", [previous.evidence; current.name * "." * name * "::" * type])
+        end
+    else
+        unknownreceiver("unsupported-expression", [string(value)])
+    end
+end
+
+function mutationproof(mutation, environment, types, shadowed)
+    target = mutation.expression
+    while target isa Expr && target.head in (:ref, :(::))
+        target = first(target.args)
+    end
+    if target isa Expr && target.head === :call && expressionname(first(target.args)) in ("getfield", "Core.getfield", "Base.getfield") && length(target.args) >= 3
+        target = Expr(:., target.args[2], target.args[3])
+    end
+    proof = target isa Expr && target.head === :. ? receiverproof(first(target.args), environment, types, shadowed) : unknownreceiver("unsupported-target")
+    field = target isa Expr && target.head === :. && last(target.args) isa QuoteNode ? expressionname(last(target.args)) : nothing
+    current = get(types, typename(proof.type), nothing)
+    ambiguous = mutation.operation == "replace!" || mutation.callee in shadowed || (occursin('.', mutation.callee) && !startswith(mutation.callee, "Base.") && !startswith(mutation.callee, "Core."))
+    resolution = ambiguous ? "ambiguous-mutator" : isnothing(field) ? "dynamic-field" : isnothing(current) ? (proof.type == "Any" ? proof.resolution : "external-or-abstract-type") : !haskey(current.fields, field) ? "undeclared-field" : proof.resolution
+    known = !isnothing(current) && !isnothing(field) && haskey(current.fields, field) && resolution != "ambiguous-mutator"
+    owner = known ? get(FIELD_OWNERS, (current.name, field), current.feature) : nothing
+    (; receiver_type=proof.type, owner, resolution, evidence=proof.evidence)
+end
+
+function scopeenvironment(declaration, names, environment, blocked)
+    scoped = copy(environment)
+    typeparameters = typeparamnames(declaration)
+    foreach(name -> scoped[name] = unknownreceiver("scope-shadowing", [name]), names)
+    for (name, type) in argumenttypes(declaration)
+        scoped[name] = typename(type) in typeparameters ? unknownreceiver("type-parameter", [name * "::" * type]) : name in blocked ? unknownreceiver("scope-rebinding", [name]) : receiver(type, "argument-annotation", [name * "::" * type])
+    end
+    scoped
+end
+
+function tracemutations!(observations, value, environment, types, blocked, shadowed)
+    if value isa Expr
+        for mutation in directmutations(value)
+            push!(get!(observations, mutationkey(mutation), Any[]), mutationproof(mutation, environment, types, shadowed))
+        end
+        if value.head === :block
+            foreach(child -> tracemutations!(observations, child, environment, types, blocked, shadowed), value.args)
+        elseif value.head === :(=) && !iscallsignature(first(value.args))
+            left, right = value.args
+            tracemutations!(observations, left, copy(environment), types, blocked, shadowed)
+            tracemutations!(observations, right, environment, types, blocked, shadowed)
+            names = argumentnames(left)
+            for name in names
+                proof = name in blocked ? unknownreceiver("scope-rebinding", [name]) : left isa Symbol ? receiverproof(right, environment, types, shadowed) : left isa Expr && left.head === :(::) ? receiverproof(left, environment, types, shadowed) : unknownreceiver("destructuring-binding", [string(left)])
+                environment[name] = merge(proof, (; evidence=[proof.evidence; "binding " * name]))
+            end
+        elseif value.head === :-> || isdefinition(value)
+            declaration = first(value.args)
+            names = value.head === :-> ? argumentnames(declaration) : parameters(declaration)
+            scoped = scopeenvironment(declaration, names, environment, blocked)
+            tracemutations!(observations, last(value.args), scoped, types, blocked, union(shadowed, names, typeparamnames(declaration)))
+        elseif value.head === :try
+            tracemutations!(observations, first(value.args), copy(environment), types, blocked, shadowed)
+            names = length(value.args) >= 2 ? argumentnames(value.args[2]) : Set{String}()
+            scoped = copy(environment)
+            foreach(name -> scoped[name] = unknownreceiver("scope-shadowing", [name]), names)
+            length(value.args) >= 3 && tracemutations!(observations, value.args[3], scoped, types, blocked, union(shadowed, names))
+            foreach(child -> tracemutations!(observations, child, copy(environment), types, blocked, shadowed), value.args[4:end])
+        elseif value.head === :let
+            scoped = copy(environment)
+            names = union(localnames(first(value.args)), argumentnames(first(value.args)))
+            foreach(name -> scoped[name] = unknownreceiver("scope-shadowing", [name]), names)
+            foreach(child -> tracemutations!(observations, child, scoped, types, blocked, union(shadowed, names)), value.args)
+        elseif value.head in (:for, :generator, :comprehension)
+            scoped = copy(environment)
+            names = localnames(value)
+            foreach(name -> scoped[name] = unknownreceiver("loop-binding", [name]), names)
+            foreach(child -> tracemutations!(observations, child, copy(scoped), types, blocked, union(shadowed, names)), value.args)
+        else
+            foreach(child -> tracemutations!(observations, child, copy(environment), types, blocked, shadowed), value.args)
+        end
+    end
+    observations
+end
+
+function fieldownership(record, mutation, proofs)
+    owners = unique(getproperty.(proofs, :owner))
+    known = length(owners) == 1 && !isnothing(only(owners))
+    owner = known ? only(owners) : nothing
+    reasons = unique(getproperty.(proofs, :resolution))
+    (; record.feature, record.file, record.line, definition=record.name, mutation.root, mutation.fields, mutation.operation,
+        receiver_type=join(unique(getproperty.(proofs, :receiver_type)), " | "), owner,
+        status=known ? owner == record.feature ? "owned" : "foreign" : "unresolved",
+        resolution=length(owners) > 1 ? "mixed-receiver-evidence" : join(reasons, " + "),
+        evidence=unique(reduce(vcat, getproperty.(proofs, :evidence); init=String[])))
+end
+
+function definitionownership(value, file, line, types)
+    record = definitionrecord(value, file, line)
+    assigned = assignednames(functionbody(value))
+    bound = parameters(signature(value))
+    blocked = Set(name for name in assigned if name in bound || count(==(name), assigned) > 1)
+    typeparameters = typeparamnames(signature(value))
+    environment = Dict{String,Any}(name => typename(type) in typeparameters ? unknownreceiver("type-parameter", [name * "::" * type]) : name in blocked ? unknownreceiver("scope-rebinding", [name]) : receiver(type, "argument-annotation", [name * "::" * type]) for (name, type) in record.argument_types)
+    observations = tracemutations!(Dict{Any,Any}(), functionbody(value), environment, types, blocked, union(bound, localnames(functionbody(value)), typeparameters))
+    [fieldownership(record, mutation, observations[mutation]) for mutation in record.mutations]
+end
+
+function ownershiprecords(sources)
+    types = ownershiptypes(sources)
+    reduce(vcat, (writes for source in sources for writes in declarations(source.tree, source.file; make=(value, file, line) -> definitionownership(value, file, line, types))); init=Any[])
 end
 
 function typeownership(sources)
@@ -239,17 +415,17 @@ function definitionrecord(value, file, line)
        field_writes=fieldwrites(body), argument_types=argumenttypes(signature(value)), mutations=mutationrecords(body))
 end
 
-function declarations(value, file, line=1)
+function declarations(value, file, line=1; make=definitionrecord)
     records = Any[]
     if isdefinition(value)
-        push!(records, definitionrecord(value, file, line))
+        push!(records, make(value, file, line))
     elseif value isa Expr
         current = line
         for child in value.args
             if child isa LineNumberNode
                 current = child.line
             else
-                append!(records, declarations(child, file, current))
+                append!(records, declarations(child, file, current; make))
             end
         end
     end
@@ -335,7 +511,7 @@ function architecturesnapshot(root)
     records = reduce(vcat, getproperty.(sources, :records); init=Any[])
     public = union(Set{String}(), getproperty.(sources, :public)...)
     edges = dependencyrecords(sources, records, public)
-    ownership = ownershiprecords(sources, records)
+    ownership = ownershiprecords(sources)
     foreign = filter(record -> record.status == "foreign", ownership)
     for record in foreign
         providerfile = first(feature.files[1] for feature in ARCHITECTURE_CONFIG.features if feature.name == record.owner)
@@ -367,6 +543,7 @@ function architecturesnapshot(root)
             unresolved=count(record -> record.feature == feature && record.status == "unresolved", ownership)) for feature in features],
        public_contracts=sort!(collect(public)), private_references=private, dependencies=edges, definitions=records,
        field_ownership=ownership, foreign_field_mutations=foreign,
+       unresolved_reasons=[(; reason, count=count(record -> record.status == "unresolved" && record.resolution == reason, ownership)) for reason in sort!(unique(record.resolution for record in ownership if record.status == "unresolved"))],
        type_ownership=typeownership(sources),
        field_owner_contracts=[(; type=key[1], field=key[2], owner) for (key, owner) in sort!(collect(FIELD_OWNERS); by=first)])
 end
@@ -385,16 +562,14 @@ function writearchitecture(path, report)
     end
 end
 
+include(joinpath(@__DIR__, "architecture-fixtures.jl"))
+
 function verifyauditor()
     expression = Meta.parse("function probe(value); if value > 0; true && false; elseif value < 0; true || false; else; value ? 1 : 2; end; while false; break; continue; end; throw(value); rethrow(); error(value); @assert value; end")
     counts = controlcounts(expression)
     @assert counts[[4, 5, 6, 7, 8, 9, 10, 11, 12]] == [2, 1, 1, 1, 1, 1, 1, 1, 1]
     @assert counts[16:17] == [1, 1]
-    record = definitionrecord(Meta.parse("function mutate(value::Foreign); value.count += 1; push!(value.items, 1); end"), "src/effects.jl", 1)
-    foreign = (; name="Foreign", file="src/events.jl", feature="Events", fields=Dict("count" => "Int", "items" => "Vector{Int}"))
-    writes = map(mutation -> fieldownership(record, mutation, Dict("Foreign" => foreign)), record.mutations)
-    @assert length(writes) == 2
-    @assert all(write -> write.status == "foreign" && write.owner == "Events", writes)
+    verifyownership()
     nothing
 end
 
@@ -404,9 +579,9 @@ function main()
     output = get(ENV, "CORDIS_ARCHITECTURE_RESULTS", joinpath(@__DIR__, "results", "architecture.json"))
     after = architecturesnapshot(ARCHITECTURE_ROOT)
     revision = sourcerevision(ARCHITECTURE_ROOT)
-    report = (; schema_version=2, source_revision=revision, generated_at=string(now(UTC)) * "Z",
+    report = (; schema_version=3, source_revision=revision, generated_at=string(now(UTC)) * "Z",
         methodology=String(ARCHITECTURE_CONFIG.methodology),
-        ownership_scope="Direct field assignments and selected Base container mutations; concrete argument annotations resolve receivers through declared field types. Unresolved receivers, alias mutation, and callback effects are not proven. Field-owner overrides remain explicit.", after)
+        ownership_scope="Candidate direct field assignments and selected mutating calls, deduplicated by definition, root, field path and operation. Resolution uses argument annotations, unshadowed default positional constructors, single-assignment locals and declared field types. Reassignment, branch-local facts, dynamic fields, indexed receivers, callback returns and ambiguous replace! dispatch remain unverified. Captured stable bindings are traced; callback behavior, expansion of macros, arbitrary aliases, external mutation and overloaded property accessor behavior are not proven. Field-owner overrides remain explicit.", after)
     if !isnothing(baseline)
         report = merge(report, (; baseline_revision=sourcerevision(baseline), before=architecturesnapshot(baseline)))
     end
