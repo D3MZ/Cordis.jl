@@ -1,7 +1,6 @@
 export effect, EffectHandle, EffectSequence, stages, AsyncStages, asyncstages, runtask, dispose, restart, update, leak, geteffects, reconcile!
-public resolvecompletion, DeferredResult, replaceepoch!, isactivated
+public resolvecompletion, disposecompletion, DeferredResult, replaceepoch!, isactivated
 
-"Schedule cooperative work. Synchronous callbacks remain on their caller's stack."
 runtask(callback) = schedule(Task(callback))
 
 mutable struct EffectHandle
@@ -18,7 +17,6 @@ EffectHandle(owner::Context,label) = EffectHandle(owner,string(label),Any[],Any[
 
 const DeferredResult = Union{Task,Fiber,EffectHandle}
 isawaitable(value) = value isa DeferredResult
-"Settle deferred Cordis results; ordinary values, including Channels, remain data."
 resolvecompletion(@nospecialize(value)) = value
 resolvecompletion(value::Task) = fetch(value)
 resolvecompletion(value::Union{Fiber,EffectHandle}) = wait(value)
@@ -26,14 +24,12 @@ const _awaitresult = resolvecompletion
 failurevalue(error) = error
 failurevalue(error::TaskFailedException) = error.task.exception
 
-"An iterator and the cleanup returned by its normal completion."
 struct EffectSequence{I,F}
     iterator::I
     finish::F
 end
 stages(iterator;finish=nothing) = EffectSequence(iterator,finish)
 
-"A demand-driven asynchronous initializer; its producer receives a yield-cleanup function."
 struct AsyncStages{F}
     producer::F
 end
@@ -52,7 +48,6 @@ struct RetiredStage <: Exception end
 
 collectinverse(collect,::Nothing) = nothing
 function collectinverse(collect,value)
-    invokecallback(applicable,value) || throw(ArgumentError("Invalid effect: expected a cleanup callable"))
     collect(value)
     nothing
 end
@@ -70,19 +65,24 @@ function (collector::EffectCollector)(inverse)
     nothing
 end
 
-# The initializer protocol is a sum: empty, cleanup, iterator, or deferred cleanup.
 consumeeffect(::Nothing,collect,valid) = nothing
 consumeeffect(value::Task,collect,valid) = runtask(() -> collectinverse(collect,fetch(value)))
+struct GuardedStages{I,V}
+    iterator::I
+    valid::V
+end
+Base.iterate(stages::GuardedStages,state...) = stages.valid() ? iterate(stages.iterator,state...) : nothing
+Base.IteratorSize(::Type{<:GuardedStages}) = Base.SizeUnknown()
+Base.IteratorEltype(::Type{<:GuardedStages}) = Base.EltypeUnknown()
 function consumeeffect(sequence::EffectSequence,collect,valid)
-    foreach(inverse -> collectinverse(collect,inverse),sequence.iterator)
-    collectinverse(collect,sequence.finish)
+    inverses = Iterators.flatten((sequence.iterator,(sequence.finish,)))
+    foreach(inverse -> collectinverse(collect,inverse),GuardedStages(inverses,valid))
 end
 function consumeeffect(value,collect,valid)
     if applicable(value)
         collect(value)
     else
-        applicable(iterate,value) || throw(ArgumentError("Invalid effect"))
-        foreach(inverse -> collectinverse(collect,inverse),value)
+        foreach(inverse -> collectinverse(collect,inverse),GuardedStages(value,valid))
     end
     nothing
 end
@@ -116,15 +116,6 @@ function StageSession(sequence::AsyncStages,collect,valid)
     producer = runtask(() -> producestages(sequence,output,demand))
     StageSession(output,demand,producer,collect,valid)
 end
-function collectstage(session,value)
-    try
-        collectinverse(session.collect,value)
-    catch
-        put!(session.demand,false)
-        wait(session.producer)
-        rethrow()
-    end
-end
 stageresult(message) = nothing
 stageresult(message::StageFailure) = throw(message.error)
 function retirestages(session)
@@ -133,7 +124,7 @@ function retirestages(session)
     stageresult(terminal)
 end
 function acceptstage(session,message::StageYield)
-    collectstage(session,message.value)
+    collectinverse(session.collect,message.value)
     continuing = session.valid()
     put!(session.demand,continuing)
     continuing || retirestages(session)
@@ -168,8 +159,6 @@ leak(context::Context,handle) = removeindex!(context.fiber.effects,findfirst(val
 leak(context::Context,::Nothing) = false
 leak(fiber::Fiber,handle) = leak(fiber.ctx,handle)
 
-# A sequential fold runs synchronously until its first deferred inverse.
-# Its remaining iterator is resumed by one task, preserving LIFO group order.
 resumeinverses(::Nothing,pending) = nothing
 function resumeinverses(item::Tuple,pending)
     runtask() do
@@ -183,28 +172,19 @@ function _runinverses(inverses)
     resumeinverses(iterate(pending),pending)
 end
 
-"One independent teardown operation: failure is logged and does not suppress siblings."
-function cleanupattempt(context,operation,value)
-    try
-        operation(value)
-    catch error
-        reportdiagnostic(context,error;origin=:cleanup)
-        nothing
-    end
-end
 function acquireeffect!(handle,acquire)
     try
         handle.setup = _consume(invokecallback(acquire),EffectCollector(handle),() -> handle.active)
     catch
         handle.active = false
-        resolvecompletion(_runinverses(reverse(handle.inverses)))
+        resolvecompletion(_runinverses(Iterators.reverse(handle.inverses)))
         empty!(handle.inverses)
         rethrow()
     end
     nothing
 end
 function rollbackeffect!(handle)
-    cleanupattempt(handle.owner,resolvecompletion ∘ _runinverses,reverse(handle.inverses))
+    resolvecompletion(_runinverses(Iterators.reverse(handle.inverses)))
     empty!(handle.inverses)
     leak(handle.owner,handle)
     nothing
@@ -237,13 +217,8 @@ function effectcleanup!(handle)
     _runinverses(Iterators.reverse(inverses))
 end
 function cleanupaftersetup!(handle,setup)
-    completed = try
-        fetch(setup)
-        true
-    catch
-        false # Setup supervision already rolled back and recorded its failure.
-    end
-    completed && resolvecompletion(effectcleanup!(handle))
+    wait(setup;throw=false)
+    resolvecompletion(effectcleanup!(handle))
     nothing
 end
 schedulecleanup!(handle,::Nothing) = effectcleanup!(handle)
@@ -268,13 +243,17 @@ effectdescription(handle) = (;label=handle.label,children=effectdescription.(han
 geteffects(fiber::Fiber) = [effectdescription(handle) for handle in fiber.effects if handle isa EffectHandle]
 geteffects(context::Context) = geteffects(context.fiber)
 
+collectpending(pending,value) = pending
+collectpending(::Nothing,value::DeferredResult) = DeferredResult[value]
+collectpending(pending::Vector{DeferredResult},value::DeferredResult) = push!(pending,value)
+settlepending(::Nothing) = nothing
+settlepending(pending::Vector{DeferredResult}) = foreach(resolvecompletion,pending)
 function _drain!(fiber::Fiber)
     awaitprovisions(fiber)
-    inverses = Iterators.reverse(copy(fiber.effects))
-    empty!(fiber.effects)
-    started = (cleanupattempt(fiber.ctx,invokecallback,inverse) for inverse in inverses)
-    pending = DeferredResult[result for result in started if isawaitable(result)]
-    foreach(result -> cleanupattempt(fiber.ctx,resolvecompletion,result),pending)
+    inverses = fiber.effects
+    fiber.effects = empty(inverses)
+    started = (invokecallback(inverse) for inverse in Iterators.reverse(inverses))
+    settlepending(foldl(collectpending,started;init=nothing))
     releasedependencies!(fiber)
     fiber.epoch = nothing
     nothing
@@ -286,7 +265,6 @@ function _prepareload!(fiber::Fiber)
 end
 _current(fiber::Fiber) = isequal(fiber.epoch,fiber.target) && !isnothing(fiber.uid) && isnothing(fiber.error)
 
-# Lifecycle algebra. The snapshot is observational; selecting an action has no effects.
 struct LifecycleState
     live::Bool
     failed::Bool
@@ -297,41 +275,29 @@ end
 LifecycleState(fiber::Fiber) = LifecycleState(!isnothing(fiber.uid),!isnothing(fiber.error),!isnothing(fiber.target),iscommitted(fiber),_current(fiber))
 abstract type LifecycleAction end
 struct RetainFiber <: LifecycleAction end
-struct SettleFiber <: LifecycleAction
-    state::Symbol
-end
+abstract type SettleFiber <: LifecycleAction end
+struct DisposedFiber <: SettleFiber end
+struct FailedFiber <: SettleFiber end
+struct PendingFiber <: SettleFiber end
 struct LoadEpoch <: LifecycleAction end
 struct UnloadEpoch <: LifecycleAction end
 struct InitializeEpoch <: LifecycleAction end
 struct PublishEpoch <: LifecycleAction end
 
 function availableaction(state::LifecycleState)
-    if !state.live
-        SettleFiber(:disposed)
-    elseif state.failed
-        SettleFiber(:failed)
-    elseif !state.requested
-        SettleFiber(:pending)
-    else
-        LoadEpoch()
-    end
+    unavailable = findfirst(identity,(!state.live,state.failed,!state.requested))
+    (DisposedFiber(),FailedFiber(),PendingFiber(),LoadEpoch())[something(unavailable,4)]
 end
-function lifecycleplan(state::LifecycleState)
-    if state.committed
-        state.current ? RetainFiber() : UnloadEpoch()
-    else
-        availableaction(state)
-    end
-end
-initialaction(state::LifecycleState) = state.committed && state.current ? InitializeEpoch() : lifecycleplan(state)
-completionaction(state::LifecycleState) = state.current ? PublishEpoch() : lifecycleplan(state)
+lifecycleplan(state::LifecycleState) = ifelse(state.committed,ifelse(state.current,RetainFiber(),UnloadEpoch()),availableaction(state))
+initialaction(state::LifecycleState) = ifelse(state.committed & state.current,InitializeEpoch(),lifecycleplan(state))
+completionaction(state::LifecycleState) = ifelse(state.current,PublishEpoch(),lifecycleplan(state))
 
 initializefiber(fiber,::Nothing) = nothing
 initializefiber(fiber,component) = initialize(component,fiber.ctx,resolveconfig(fiber,fiber.config))
 function initializeepoch!(fiber)
     episode = fiber.epoch
     try
-        yield() # Cordis initialization, including a reload, starts cooperatively.
+        yield()
         if _current(fiber)
             value = initializefiber(fiber,fiber.component)
             valid = () -> isequal(fiber.target,episode) && !isnothing(fiber.uid)
@@ -359,10 +325,12 @@ end
 lifecycleexecute!(::InitializeEpoch,fiber) = initializeepoch!(fiber)
 function lifecycleexecute!(::PublishEpoch,fiber)
     _state!(fiber,:active)
-    lifecycleplan(LifecycleState(fiber)) # A status listener may change the target.
+    lifecycleplan(LifecycleState(fiber))
 end
 settlelifecycle!(::RetainFiber,fiber) = nothing
-settlelifecycle!(action::SettleFiber,fiber) = _state!(fiber,action.state)
+settlelifecycle!(::DisposedFiber,fiber) = _state!(fiber,:disposed)
+settlelifecycle!(::FailedFiber,fiber) = _state!(fiber,:failed)
+settlelifecycle!(::PendingFiber,fiber) = _state!(fiber,:pending)
 issettled(action) = action isa Union{RetainFiber,SettleFiber}
 function runlifecycle!(fiber)
     try
@@ -380,7 +348,7 @@ preparelifecycle!(::LoadEpoch,fiber) = _prepareload!(fiber)
 preparelifecycle!(::UnloadEpoch,fiber) = _state!(fiber,:unloading)
 function launchlifecycle!(action::Union{LoadEpoch,UnloadEpoch},fiber)
     task = Task(() -> runlifecycle!(fiber))
-    fiber.task = task # Publish the running marker before synchronous status hooks.
+    fiber.task = task
     try
         preparelifecycle!(action,fiber)
         schedule(task)
@@ -393,7 +361,6 @@ end
 launchlifecycle!(action::Union{RetainFiber,SettleFiber},fiber) = settlelifecycle!(action,fiber)
 isrunning(::Nothing) = false
 isrunning(task::Task) = !istaskdone(task)
-"An immutable lifecycle observation; the scheduling Task itself stays private."
 lifecycle(fiber::Fiber) = (;uid=fiber.uid,state=fiber.state,running=isrunning(fiber.task),current=fiber.task===current_task(),error=fiber.error)
 function _drive!(fiber::Fiber)
     isrunning(fiber.task) || launchlifecycle!(lifecycleplan(LifecycleState(fiber)),fiber)
@@ -416,14 +383,12 @@ function requestepoch!(fiber,target)
     end
     fiber
 end
-"Reconcile a fiber's target with the identities admitted by its dependency contract."
 function reconcile!(fiber::Fiber)
     if !isnothing(fiber.uid) && isnothing(fiber.error)
         requestepoch!(fiber,dependencyepoch(fiber,fiber.revision))
     end
     fiber
 end
-"Accept a replaced implementation generation while preserving this fiber's identity."
 function replaceepoch!(fiber::Fiber;context=fiber.ctx)
     fiber.error = nothing
     fiber.revision += 1
@@ -434,7 +399,6 @@ end
 function Base.wait(fiber::Fiber)
     while !isnothing(fiber.task)
         task = fiber.task
-        task === current_task() && throw(ArgumentError("cannot await a fiber from its own lifecycle callback"))
         fetch(task)
     end
     isnothing(fiber.error) || throw(fiber.error)
@@ -454,6 +418,10 @@ function disposefiber!(fiber,component)
 end
 dispose(fiber::Fiber) = disposefiber!(fiber,fiber.component)
 dispose(context::Context) = dispose(context.fiber)
+function disposecompletion(fiber::Fiber)
+    dispose(fiber)
+    fiber.task
+end
 Base.close(value::Union{Context,Fiber,EffectHandle}) = dispose(value)
 
 function restartfiber!(fiber,::Nothing)
@@ -479,7 +447,7 @@ function update(fiber::Fiber,config;no_save=false,noSave=no_save)
     loaded = !isnothing(fiber.target)
     resolved = loaded ? resolveconfig(fiber,config) : nothing
     noSave || commitconfig(fiber.onconfig,config)
-    fiber.config = config
+    acknowledgeconfig!(fiber,config)
     fiber.error = nothing
     result = loaded ? _updatehooks(fiber,resolved,() -> restart(fiber)) : restart(fiber)
     finishupdate(result,fiber)

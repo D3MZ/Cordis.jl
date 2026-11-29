@@ -1,9 +1,7 @@
 public decodetext, decodetext!
 
-"Decode UTF-8 without changing the input, replacing malformed sequences."
 decodetext(bytes::AbstractVector{UInt8}) = decodetext!(Vector{UInt8}(bytes))
 
-"Decode and consume an owned byte vector; its storage may become the String."
 function decodetext!(bytes::Vector{UInt8})
     text = String(bytes)
     isvalid(text) ? text : replacementtext(codeunits(text))

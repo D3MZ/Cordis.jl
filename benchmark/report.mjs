@@ -1,22 +1,84 @@
-import { readFile, writeFile, rename, mkdir, appendFile } from 'node:fs/promises';
+import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { compareRefactor, compareComponents, compareArchitecture, compareIsolation, compactArchitecture, renderRefactor, renderComponents, renderArchitecture, renderIsolation } from './comparison-report.mjs';
-import { architectureSvg } from './architecture-svg.mjs';
-import { compareOptimization, renderOptimization } from './optimization-report.mjs';
+import { execFileSync } from 'node:child_process';
+import { architectureSvg, axiomaticSvg, unavailableSvg } from './architecture-svg.mjs';
 
 const benchmarkRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = dirname(benchmarkRoot);
 const resultsRoot = resolve(benchmarkRoot, 'results');
-const generatedAt = new Date().toISOString();
-const globalErrors = [];
+const errors = [];
 const requiredIds = [['C', 24], ['E', 24], ['V', 14], ['L', 37], ['F', 29], ['H', 29], ['A', 12], ['P', 11]]
   .flatMap(([prefix, count]) => Array.from({ length: count }, (_, index) => prefix + String(index + 1).padStart(2, '0')));
+const owns = (value, key) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
+const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+const nonnegativeInteger = value => Number.isSafeInteger(value) && value >= 0;
+const requirements = ['Service value', 'Event result', 'Log exporter', 'Memory contents', 'Declared consumer'];
+const paperObservations = {
+  'synchronous-stage-guard': { acquired: [1], reverted: [1], finish: 0, state: 'disposed' },
+  'sequence-stage-guard': { acquired: [1], reverted: [1], finish: 0, state: 'disposed' },
+  'failure-isolation': { attempts: 1, cleanup: [2, 1], state: 'failed', sibling_state: 'active', sibling_binding: true },
+  'committed-cleanup': { order: [['consumer', 11], ['provider', 11]], consumer_state: 'pending', unavailable: true },
+  'inverse-idempotence': { reverted: [2, 1] },
+  'completed-sequence': { reverted: [3, 2, 1] },
+  'reentrant-target': { active: 1, cleanup: 1, state: 'disposed' },
+};
+const policyObservations = {
+  'unrestricted-continuation': { calls: 2 },
+  'single-publication-attempt': { attempts: 1, value: 'old', files: ['target'] },
+  'admission-exception': { propagated: true, attempts: 1, starts: 0 },
+  'inverse-exception': { propagated: true, cleanup: ['failed'], state: 'unloading' },
+};
+const regressionObservations = {
+  'owned-read-position': { transferred: true, position: 3, ended: true },
+  'normalized-journal-identifiers': { entries: 1, children: 1, value: 2, remaining_children: 0 },
+  'normalized-module-roots': { closure: ['first', 'second'] },
+};
+const planningObservations = {
+  pending: [8, 8, 8], ready: [2, 2, 2], active: [1, 4, 5], changed: [3, 3, 3],
+  withdrawn: [3, 3, 3], retiring: [3, 3, 3], retired: [6, 6, 6], failing: [3, 3, 3], failed: [7, 7, 7],
+};
+const kernelObservations = {
+  empty_event_dispatch: null, service_lookup: 42, dependency_epoch: true, owned_byte_read: 42,
+  event_dispatch: 1, event_dispatch_float: 2, bound_callable: 7, tracked_callable: 7,
+  'notify-sparse-8': 1, 'notify-sparse-256': 1, 'notify-sparse-1024': 1, 'notify-dense-256': 257,
+};
+const zeroAllocationKernels = new Set(['empty_event_dispatch', 'service_lookup', 'dependency_epoch', 'owned_byte_read', 'bound_callable']);
+const snapshotKernels = new Set(['notify-sparse-8', 'notify-sparse-256', 'notify-sparse-1024', 'notify-dense-256']);
+
+function namedRows(rows, names, label, key = 'name') {
+  const values = Array.isArray(rows) ? rows : [];
+  const index = new Map(values.map(row => [row?.[key], row]));
+  if (values.length !== names.length || index.size !== names.length || names.some(name => !index.has(name))) errors.push(label + ': incomplete or duplicate case inventory');
+  return index;
+}
+function observedRows(rows, expected, label) {
+  const index = namedRows(rows, Object.keys(expected), label);
+  for (const [name, observation] of Object.entries(expected)) {
+    if (!isDeepStrictEqual(index.get(name)?.observation, observation)) errors.push(label + ': ' + name + ' observation differs');
+  }
+  return index;
+}
+function checkMeasurementSource(revision) {
+  const git = (...args) => execFileSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  try {
+    if (!/^[a-f0-9]{40}$/.test(revision ?? '')) throw new Error('measurements must identify a clean source commit');
+    const head = git('rev-parse', 'HEAD');
+    if (revision !== head) {
+      git('merge-base', '--is-ancestor', revision, head);
+      const changed = git('diff', '--name-only', revision, head).split('\n').filter(Boolean);
+      if (changed.some(path => path !== 'README.md' && !path.startsWith('benchmark/results/'))) throw new Error('checkout contains changes after the measured source');
+    }
+    if (git('status', '--porcelain', '--untracked-files=normal', '--', 'src', 'benchmark', 'Project.toml', 'Manifest.toml', '.github', '.gitignore', ':(exclude)benchmark/results')) throw new Error('measurement source has uncommitted changes');
+  } catch (error) {
+    errors.push('Measurement source: ' + error.message);
+  }
+}
 
 async function readJson(filename, label) {
   try { return JSON.parse(await readFile(filename, 'utf8')); }
-  catch (error) { globalErrors.push(`${label}: ${error.message}`); return null; }
+  catch (error) { errors.push(label + ': ' + error.message); return null; }
 }
 async function persist(filename, value) {
   await mkdir(dirname(filename), { recursive: true });
@@ -24,196 +86,175 @@ async function persist(filename, value) {
   await rename(filename + '.tmp', filename);
 }
 const inventory = await readJson(resolve(benchmarkRoot, 'features.json'), 'Feature inventory');
-const julia = await readJson(process.env.CORDIS_JULIA_RESULTS ?? resolve(resultsRoot, 'julia.json'), 'Julia results');
-const cordis = await readJson(process.env.CORDIS_NODE_RESULTS ?? resolve(resultsRoot, 'node.json'), 'Cordis results');
-const configuration = await readJson(resolve(benchmarkRoot, 'comparisons.json'), 'Comparison pins');
-const architectureManifest = await readJson(resolve(benchmarkRoot, 'architecture.json'), 'Architecture manifest');
-const previous = await readJson(process.env.CORDIS_BEFORE_RESULTS ?? resolve(resultsRoot, 'before.json'), 'Before-refactor results');
-const components = await readJson(process.env.CORDIS_COMPONENTS_RESULTS ?? resolve(resultsRoot, 'components.json'), 'Components results');
-const architecture = await readJson(process.env.CORDIS_ARCHITECTURE_RESULTS ?? resolve(resultsRoot, 'architecture.json'), 'Architecture results');
-const isolation = await readJson(process.env.CORDIS_ISOLATION_RESULTS ?? resolve(resultsRoot, 'isolation.json'), 'Ownership results');
-const optimizationBefore = await readJson(resolve(resultsRoot, 'optimization-before.json'), 'Optimization baseline');
-const optimizationAfter = await readJson(resolve(resultsRoot, 'optimization-after.json'), 'Optimization current');
-const descriptions = new Map();
-for (const feature of inventory?.features ?? []) {
-  if (descriptions.has(feature.id)) globalErrors.push(`Duplicate inventory ID: ${feature.id}`);
-  descriptions.set(feature.id, feature);
+const julia = await readJson(process.env.CORDIS_JULIA_RESULTS ?? resolve(resultsRoot, 'julia.json'), 'Cordis.jl');
+const cordis = await readJson(process.env.CORDIS_NODE_RESULTS ?? resolve(resultsRoot, 'node.json'), 'Upstream Cordis');
+const manifest = await readJson(resolve(benchmarkRoot, 'architecture.json'), 'Feature ownership');
+const architecture = await readJson(process.env.CORDIS_ARCHITECTURE_RESULTS ?? resolve(resultsRoot, 'architecture.json'), 'Source inspection');
+const paper = await readJson(process.env.CORDIS_PAPER_RESULTS ?? resolve(resultsRoot, 'paper.json'), 'Paper observations');
+const isolation = await readJson(process.env.CORDIS_ISOLATION_RESULTS ?? resolve(resultsRoot, 'isolation.json'), 'Ownership observations');
+const kernels = await readJson(process.env.CORDIS_KERNEL_RESULTS ?? resolve(resultsRoot, 'kernels.json'), 'Allocation kernels');
+if (process.env.GITHUB_ACTIONS === 'true') {
+  let steps;
+  try { steps = JSON.parse(process.env.CORDIS_BENCHMARK_STEPS ?? 'null'); }
+  catch (error) { errors.push('Workflow outcomes: ' + error.message); }
+  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper']) {
+    if (steps?.[name]?.outcome !== 'success') errors.push('Workflow step did not succeed: ' + name);
+  }
 }
-for (const id of requiredIds) if (!descriptions.has(id)) globalErrors.push(`Missing inventory ID: ${id}`);
-for (const id of descriptions.keys()) if (!requiredIds.includes(id)) globalErrors.push(`Unexpected inventory ID: ${id}`);
-if (descriptions.size !== 180) globalErrors.push(`Inventory contains ${descriptions.size} unique IDs; expected 180`);
+const indexed = new Map((inventory?.features ?? []).map(feature => [feature.id, feature]));
+if (indexed.size !== requiredIds.length || indexed.size !== inventory?.features?.length || requiredIds.some(id => !indexed.has(id))) errors.push('Feature inventory is incomplete or contains duplicates');
 
-const environmentErrors = [];
-for (const [label, report] of [['Julia', julia], ['Cordis', cordis]]) {
-  if (!report) continue;
-  if (report.reference_commit !== inventory?.reference_commit) environmentErrors.push(`${label} reference revision differs from features.json`);
-  if (report.machine?.threads !== 1) environmentErrors.push(`${label} did not record one execution thread`);
-  if (ownsMachine(report, 'interactive_threads') && report.machine.interactive_threads !== 0) environmentErrors.push(`${label} recorded an additional interactive execution thread`);
-  if (report.parameters?.evals !== 1) environmentErrors.push(`${label} did not record one evaluation per sample`);
-  if (report.parameters?.gc_enabled !== true) environmentErrors.push(`${label} did not record enabled garbage collection`);
+for (const [label, report] of [['Cordis.jl', julia], ['Upstream Cordis', cordis]]) {
+  if (report?.reference_commit !== inventory?.reference_commit) errors.push(label + ': reference revision mismatch');
 }
-if (julia && cordis && julia.revision !== cordis.revision) environmentErrors.push('Julia and Cordis results have different source revisions');
-if (julia && cordis && julia.machine?.cpu !== cordis.machine?.cpu) environmentErrors.push('Julia and Cordis results have different CPU descriptions');
-if (cordis?.parameters?.automatic_environment_proxy !== false) environmentErrors.push('Cordis did not record disabled automatic environment proxy routing');
-globalErrors.push(...environmentErrors);
+for (const [label, report] of [['Cordis.jl', julia], ['Upstream Cordis', cordis], ['Allocation kernels', kernels], ['Ownership observations', isolation]]) {
+  if (report?.machine?.threads !== 1 || (owns(report?.machine, 'interactive_threads') && report.machine.interactive_threads !== 0)) errors.push(label + ': execution thread count mismatch');
+  if (report?.parameters?.evals !== 1 || report?.parameters?.gc_enabled !== true) errors.push(label + ': invalid measurement parameters');
+}
+checkMeasurementSource(julia?.revision);
+if (julia?.revision !== cordis?.revision) errors.push('Runtime measurements describe different source revisions');
+if (julia?.machine?.cpu !== cordis?.machine?.cpu) errors.push('Runtime measurements describe different CPUs');
+if (cordis?.parameters?.automatic_environment_proxy !== false) errors.push('Upstream automatic environment proxy must be disabled');
 
-function ownsMachine(report, key) { return report.machine !== null && typeof report.machine === 'object' && Object.hasOwn(report.machine, key); }
-
-const owns = (value, key) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
-const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
-const nonnegativeInteger = value => Number.isSafeInteger(value) && value >= 0;
+function measuredTiming(timing) {
+  return positive(timing?.median_ns) && Number.isSafeInteger(timing?.samples) && timing.samples > 0 && timing.evaluations_per_sample === 1;
+}
+function measured(row) {
+  return row?.status === 'ok' && owns(row, 'observation') && owns(row, 'expected') &&
+    isDeepStrictEqual(row.observation, row.expected) && measuredTiming(row.timing);
+}
 function compactTiming(timing) {
-  const keys = ['median_ns', 'mean_ns', 'minimum_ns', 'p99_ns', 'stddev_ns', 'samples', 'evaluations_per_sample', 'allocation_bytes', 'allocations', 'gc_median_ns'];
+  const keys = ['median_ns', 'minimum_ns', 'p99_ns', 'samples', 'evaluations_per_sample', 'allocation_bytes', 'allocations', 'gc_median_ns'];
   return Object.fromEntries(keys.filter(key => owns(timing, key)).map(key => [key, timing[key]]));
 }
-function runtimeMetadata(report) {
-  if (!report) return null;
-  const keys = ['runtime', 'version', 'cordis_version', 'tool', 'tool_version', 'revision', 'reference_commit', 'generated_at', 'machine', 'parameters'];
-  return Object.fromEntries(keys.filter(key => owns(report, key)).map(key => [key, report[key]]));
-}
 function compareFeature(id) {
-  const native = julia?.features?.[id];
-  const reference = cordis?.features?.[id];
-  const feature = descriptions.get(id) ?? { id, family: 'missing inventory', contract: 'Missing feature description' };
-  const errors = [];
-  let status = 'ok';
-  const fail = (kind, message) => { if (status === 'ok') status = kind; errors.push(message); };
-  for (const [label, row] of [['Julia', native], ['Cordis', reference]]) {
-    if (!row) fail('missing', `${label} result is missing`);
-    else if (row.status !== 'ok') fail(row.status === 'verified' ? 'unmeasured' : row.status ?? 'missing', `${label}: ${row.status ?? 'missing status'}${row.error ? ` — ${row.error}` : ''}`);
-    if (row?.status === 'ok') {
-      if (!owns(row, 'observation') || !owns(row, 'expected')) fail('missing_contract', `${label} is missing an observation or expected descriptor`);
-      else if (!isDeepStrictEqual(row.observation, row.expected)) fail('observation_mismatch', `${label} observation differs from its expected descriptor`);
-      if (!positive(row.timing?.median_ns) || !Number.isSafeInteger(row.timing?.samples) || row.timing.samples < 1 || row.timing?.evaluations_per_sample !== 1) fail('invalid_timing', `${label} is missing a finite positive median, sample count, or single-evaluation measurement`);
-    }
-  }
-  if (native && reference) {
-    if (owns(native, 'expected') && owns(reference, 'expected') && !isDeepStrictEqual(native.expected, reference.expected)) fail('expected_mismatch', 'Julia and Cordis expected descriptors differ');
-    if (owns(native, 'observation') && owns(reference, 'observation') && !isDeepStrictEqual(native.observation, reference.observation)) fail('observation_mismatch', 'Julia and Cordis observations differ');
-  }
-  if (native?.status === 'ok' && (!nonnegativeInteger(native.timing?.allocation_bytes) || !nonnegativeInteger(native.timing?.allocations))) fail('invalid_allocations', 'Julia allocation bytes or allocation count is missing or invalid');
-  if (status === 'ok' && !positive(reference.timing.median_ns / native.timing.median_ns)) fail('invalid_timing', 'The ratio is not a finite positive number');
-  for (const error of environmentErrors) fail('environment_mismatch', error);
+  const native = julia?.features?.[id], upstream = cordis?.features?.[id];
+  const failures = [];
+  if (!measured(native)) failures.push('Cordis.jl: ' + (native?.error ?? native?.status ?? 'missing'));
+  if (!measured(upstream)) failures.push('Cordis: ' + (upstream?.error ?? upstream?.status ?? 'missing'));
+  if (!isDeepStrictEqual(native?.expected, upstream?.expected) || !isDeepStrictEqual(native?.observation, upstream?.observation)) failures.push('Runtime observations differ');
+  if (!nonnegativeInteger(native?.timing?.allocation_bytes) || !nonnegativeInteger(native?.timing?.allocations)) failures.push('Allocation measurements missing');
+  const status = failures.length ? 'failed' : 'ok';
   return {
-    id, family: feature.family, contract: feature.contract, status,
-    julia_status: native?.status ?? 'missing', cordis_status: reference?.status ?? 'missing',
-    observation: status === 'ok' ? native.observation : null,
-    expected: status === 'ok' ? native.expected : null,
-    julia_observation: status === 'ok' ? undefined : native?.observation,
-    cordis_observation: status === 'ok' ? undefined : reference?.observation,
-    julia_expected: status === 'ok' ? undefined : native?.expected,
-    cordis_expected: status === 'ok' ? undefined : reference?.expected,
-    julia_timing: status === 'ok' ? compactTiming(native.timing) : null,
-    cordis_timing: status === 'ok' ? compactTiming(reference.timing) : null,
-    cordis_over_julia: status === 'ok' ? reference.timing.median_ns / native.timing.median_ns : null,
-    errors,
+    ...indexed.get(id), status, errors: failures,
+    observation: native?.observation, upstream_observation: upstream?.observation,
+    julia_timing: measured(native) ? compactTiming(native.timing) : null,
+    cordis_timing: measured(upstream) ? compactTiming(upstream.timing) : null,
+    cordis_over_julia: status === 'ok' ? upstream.timing.median_ns / native.timing.median_ns : null,
   };
 }
 const rows = requiredIds.map(compareFeature);
-const refactorComparison = compareRefactor(previous, julia, inventory, configuration ?? {});
-const componentsComparison = compareComponents(components, julia, configuration ?? {});
-const architectureComparison = compareArchitecture(architecture, julia, configuration ?? {}, architectureManifest);
-const isolationComparison = compareIsolation(isolation, julia);
-const optimizationComparison = compareOptimization(optimizationBefore, optimizationAfter, previous, julia, refactorComparison, componentsComparison, configuration ?? {optimization_gate: {}});
-globalErrors.push(...optimizationComparison.errors.map(error => 'Optimization: ' + error));
-if (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_HEAD_REF === configuration?.optimization_gate?.branch && optimizationComparison.target_status !== 'met') globalErrors.push('Dependency-index performance merge gate not met');
-for (const [name, comparison] of [['Refactor', refactorComparison], ['Components', componentsComparison], ['Architecture', architectureComparison], ['Ownership', isolationComparison]]) {
-  globalErrors.push(...comparison.errors.map(error => name + ': ' + error));
+const current = architecture?.after;
+if (architecture?.source_revision !== julia?.revision) errors.push('Source inspection revision mismatch');
+if (!isDeepStrictEqual(current?.features, manifest?.features?.map(feature => feature.name))) errors.push('Source feature inventory mismatch');
+if (current?.unmapped_files?.length !== 0) errors.push('Unowned production source files');
+if (current?.summary?.private_cross_feature_references !== 0 || current?.private_references?.length !== 0) errors.push('Private cross-feature references remain or are unmeasured');
+if (current?.summary?.foreign_field_mutations !== 0 || current?.foreign_field_mutations?.length !== 0) errors.push('Foreign field mutations remain or are unmeasured');
+const sourceFiles = new Set([...(manifest?.entrypoints ?? []), ...(manifest?.features ?? []).flatMap(feature => feature.files)]);
+if (current?.summary?.files !== sourceFiles.size) errors.push('Source file inventory is incomplete');
+const fields = Array.isArray(current?.field_ownership) ? current.field_ownership : [];
+if (!Array.isArray(current?.field_ownership) || current?.summary?.field_mutations !== fields.length ||
+  ['owned', 'foreign', 'unresolved'].some(status => current?.summary?.[status + '_field_mutations'] !== fields.filter(row => row.status === status).length)) errors.push('Source field mutation inventory is incomplete');
+namedRows(current?.ownership_coverage, manifest?.features?.map(feature => feature.name) ?? [], 'Source ownership coverage', 'feature');
+if (paper?.source_revision !== julia?.revision) errors.push('Paper observation revision mismatch');
+if (paper?.schema_version !== 2 || !isDeepStrictEqual(paper?.tests, { passed: 108, failed: 0, errored: 0, broken: 0 })) errors.push('Paper assertions did not complete successfully');
+observedRows(paper?.paper, paperObservations, 'Paper semantics');
+observedRows(paper?.policies, policyObservations, 'Implementation policies');
+observedRows(paper?.regressions, regressionObservations, 'Regression witnesses');
+const planning = observedRows(paper?.planning, planningObservations, 'Lifecycle planning');
+for (const [name, row] of planning) {
+  if (row?.allocation_bytes !== 0 || !isDeepStrictEqual(row?.operation_allocation_bytes, [0, 0, 0])) errors.push('Lifecycle planning: ' + name + ' allocates or is unmeasured');
 }
-await persist(resolve(resultsRoot, 'architecture.svg'), architectureComparison.renderable ? architectureSvg(architecture) : '<svg xmlns="http://www.w3.org/2000/svg" width="700" height="80"><rect width="700" height="80" fill="white"/><text x="20" y="44" font-family="sans-serif" font-size="18">Architecture inspection unavailable; see report diagnostics.</text></svg>\n');
-const counts = { total: rows.length, ok: rows.filter(row => row.status === 'ok').length };
-counts.unsuccessful = counts.total - counts.ok;
-counts.zero_allocation = rows.filter(row => row.status === 'ok' && row.julia_timing.allocation_bytes === 0 && row.julia_timing.allocations === 0).length;
-const workflowUrl = process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY
-  ? `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : null;
-const sourceRevision = julia?.revision ?? cordis?.revision ?? process.env.GITHUB_SHA ?? 'unavailable';
-const families = new Map();
-for (const row of rows) {
-  if (!families.has(row.family)) families.set(row.family, []);
-  families.get(row.family).push(row);
+const genericNames = ['integer', 'tuple', 'namedtuple', 'struct', 'dictionary'].flatMap(value => ['symbol-' + value, 'string-' + value]);
+const genericity = namedRows(paper?.genericity, genericNames, 'Generic replacement');
+for (const [name, row] of genericity) {
+  const keyType = typeof name === 'string' && name.startsWith('symbol-') ? 'Symbol' : 'String';
+  if (row?.key_type !== keyType || typeof row?.value_type !== 'string' || row.starts !== 2 || row.identity_changed !== true || row.values_preserved !== true) errors.push('Generic replacement: ' + name + ' observation failed');
 }
-const escapeCell = value => String(value ?? 'unavailable').replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
-const diagnosticLine = value => escapeCell(String(value).split(/[\r\n]/, 1)[0]);
-const integer = value => Number(value).toLocaleString('en-US', { maximumFractionDigits: 0 });
-const nanoseconds = value => Number(value).toLocaleString('en-US', { maximumFractionDigits: value < 100 ? 2 : 0 });
-const ratio = value => value.toLocaleString('en-US', { maximumSignificantDigits: 4 }) + '×';
-const title = value => String(value).replace(/(^|[ -])\w/g, match => match.toUpperCase());
-const runtimeLine = report => report ? `${escapeCell(report.runtime)} ${escapeCell(report.version)} · ${escapeCell(report.tool)} ${escapeCell(report.tool_version)}` : 'unavailable';
-const value = (report, section, key) => escapeCell(report?.[section]?.[key]);
-const sourceLink = process.env.GITHUB_REPOSITORY && /^[a-f0-9]{40}$/.test(sourceRevision)
-  ? `[${sourceRevision.slice(0, 12)}](${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${process.env.GITHUB_REPOSITORY}/commit/${sourceRevision})` : `\`${escapeCell(sourceRevision)}\``;
+if (new Set([...genericity.values()].map(row => row?.value_type)).size !== 5) errors.push('Generic replacement does not cover five distinct value types');
+const matrix = paper?.observation_matrix;
+const matrixSize = paper?.requirements?.length;
+const expectedMatrix = requirements.map((_, row) => requirements.map((_, column) => Number(row === column || (row === 4 && column === 0))));
+if (!isDeepStrictEqual(paper?.requirements, requirements) || !isDeepStrictEqual(paper?.parameters, requirements)) errors.push('FR-DP inventory is incomplete or reordered');
+if (!isDeepStrictEqual(paper?.declared_coupling, [{ requirement: 'Declared consumer', parameter: 'Service value' }])) errors.push('FR-DP declared dependency differs');
+if (!isDeepStrictEqual(matrix, expectedMatrix)) errors.push('FR-DP observations contain missing effects or undeclared coupling');
+const replacementValues = [[4, 1, 1, '1', 8], [3, 2, 1, '1', 6], [3, 1, 2, '1', 6], [3, 1, 1, '2', 6], [3, 1, 1, '1', 9]];
+const perturbations = namedRows(paper?.perturbations, requirements, 'FR-DP replacement', 'parameter');
+for (const [index, parameter] of requirements.entries()) {
+  const changed = expectedMatrix.map(row => Boolean(row[index]));
+  const expected = { parameter, before: [3, 1, 1, '1', 6], after: replacementValues[index], changed,
+    starts: changed.map(value => 1 + Number(value)), binding_identity_preserved: [index !== 0, true, index !== 0 && index !== 4] };
+  if (!isDeepStrictEqual(perturbations.get(parameter), expected)) errors.push('FR-DP replacement: ' + parameter + ' observation differs');
+}
+const ownership = namedRows(isolation?.cases, ['logger-replacement', 'diagnostic-failure', 'isolated-replacement', 'package-project-isolation'], 'Ownership observations', 'id');
+if (isolation?.source_revision !== julia?.revision || [...ownership.values()].some(row => !measured(row))) errors.push('Ownership observations failed or describe another revision');
+if (kernels?.revision !== julia?.revision) errors.push('Allocation kernel revision mismatch');
+if (!kernels?.kernels || !isDeepStrictEqual(Object.keys(kernels.kernels).sort(), Object.keys(kernelObservations).sort())) errors.push('Allocation kernel inventory is incomplete');
+for (const [name, observation] of Object.entries(kernelObservations)) {
+  const row = kernels?.kernels?.[name];
+  const zero = zeroAllocationKernels.has(name);
+  const policy = zero ? 'zero' : snapshotKernels.has(name) ? 'owned dependency snapshot' : 'dynamic callback or scoped view';
+  if (!isDeepStrictEqual(row?.observation, observation) || !measuredTiming(row) || !nonnegativeInteger(row?.allocation_bytes) || !nonnegativeInteger(row?.allocations) ||
+    row?.allocation_policy !== policy || (zero && (row.allocation_bytes !== 0 || row.allocations !== 0))) errors.push('Allocation kernel: ' + name + ' failed or is unmeasured');
+}
+const diagrams = [
+  ['architecture.svg', 'Source ownership and dependencies', () => architectureSvg(architecture)],
+  ['axioms.svg', 'Measured FR–DP responses', () => axiomaticSvg(paper)],
+].map(([filename, title, render]) => {
+  try { return [filename, render()]; }
+  catch (error) {
+    errors.push(title + ': incomplete diagram evidence (' + error.message + ')');
+    return [filename, unavailableSvg(title)];
+  }
+});
+
+const counts = {
+  total: rows.length,
+  matched: rows.filter(row => row.status === 'ok').length,
+  zero_allocation: rows.filter(row => row.status === 'ok' && row.julia_timing.allocation_bytes === 0 && row.julia_timing.allocations === 0).length,
+};
+const status = counts.matched === counts.total && errors.length === 0 ? 'passed' : 'failed';
+const sourceRevision = julia?.revision ?? process.env.GITHUB_SHA ?? 'unavailable';
 const referenceCommit = inventory?.reference_commit ?? 'unavailable';
-const referenceLink = /^[a-f0-9]{40}$/.test(referenceCommit)
-  ? `[${referenceCommit.slice(0, 12)}](https://github.com/cordiverse/cordis/tree/${referenceCommit})` : escapeCell(referenceCommit);
-
-const metadata = [
-  `Generated ${generatedAt}. Source revision ${sourceLink}; reference Cordis ${escapeCell(inventory?.reference_version)} at ${referenceLink}.`,
-  workflowUrl ? `[Workflow run](${workflowUrl}).` : 'Generated locally.',
-  '',
-  `${counts.ok}/${counts.total} feature scenarios have matching typed JSON observations, matching expected descriptors, and measurements from both runtimes. ${counts.zero_allocation} measured Julia scenarios recorded zero allocated bytes and zero allocations.`,
-  '',
-  '| Runtime | Toolchain | CPU | Architecture / OS | Execution threads | Requested seconds / samples |',
-  '| --- | --- | --- | --- | ---: | ---: |',
-  `| Julia | ${runtimeLine(julia)} | ${value(julia, 'machine', 'cpu')} | ${value(julia, 'machine', 'architecture')} / ${value(julia, 'machine', 'os')} | ${value(julia, 'machine', 'threads')} | ${value(julia, 'parameters', 'seconds')} / ${value(julia, 'parameters', 'samples')} |`,
-  `| Cordis | ${runtimeLine(cordis)} | ${value(cordis, 'machine', 'cpu')} | ${value(cordis, 'machine', 'architecture')} / ${value(cordis, 'machine', 'os')} | ${value(cordis, 'machine', 'threads')} | ${value(cordis, 'parameters', 'seconds')} / ${value(cordis, 'parameters', 'samples')} |`,
-  '',
-  'Medians are nanoseconds per complete scenario with one evaluation per sample. Runner startup, initial warmup, and observation comparison occur outside timing; subprocess startup and runtime code generation remain part of workloads that perform them. Garbage collection stays enabled. Cordis / Julia is the reference median divided by the Julia median, so a value above 1 means Julia completed this scenario sooner. Julia bytes and allocations are BenchmarkTools estimates per evaluation in the benchmark process; child-process allocations are excluded. Node allocation counts are unavailable from Tinybench. A matching scenario establishes the recorded behavior, not exhaustive conformance of every path in its feature.',
-].join('\n');
-const summary = [
-  '### Coverage by benchmark family', '',
-  '| Family | Measured and matched | Missing, failed or unmatched | Julia zero allocation |',
-  '| --- | ---: | ---: | ---: |',
-  ...[...families].map(([family, members]) => {
-    const measured = members.filter(row => row.status === 'ok');
-    const allocationFree = measured.filter(row => row.julia_timing.allocation_bytes === 0 && row.julia_timing.allocations === 0).length;
-    return `| ${escapeCell(title(family))} | ${measured.length} / ${members.length} | ${members.length - measured.length} | ${allocationFree} |`;
-  }),
-].join('\n');
-function featureTables() {
-  return [...families].map(([family, members]) => [
-    `### ${title(family)}`, '',
-    '| Feature | Scenario contract | Julia median ns | Cordis median ns | Cordis / Julia | Julia bytes | Julia allocations | Status |',
-    '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
-    ...members.map(row => {
-      const measurements = row.status === 'ok'
-        ? [nanoseconds(row.julia_timing.median_ns), nanoseconds(row.cordis_timing.median_ns), ratio(row.cordis_over_julia), integer(row.julia_timing.allocation_bytes), integer(row.julia_timing.allocations)]
-        : ['—', '—', '—', '—', '—'];
-      return `| ${row.id} | ${escapeCell(row.contract)} | ${measurements.join(' | ')} | ${escapeCell(row.status)} |`;
-    }),
-  ].join('\n')).join('\n\n');
-}
-const failures = rows.filter(row => row.status !== 'ok');
-const diagnostics = [
-  ...(globalErrors.length ? ['### Run diagnostics', '', ...globalErrors.map(error => `- ${escapeCell(error)}`), ''] : []),
-  ...(failures.length ? ['### Scenario diagnostics', '', ...failures.map(row => `- **${row.id} — ${escapeCell(row.status)}:** ${row.errors.map(diagnosticLine).join('; ')}`)] : []),
-].join('\n');
-const generatedBlock = [metadata, summary, renderRefactor(refactorComparison, rows), renderOptimization(optimizationComparison), renderComponents(componentsComparison), renderArchitecture(architectureComparison), renderIsolation(isolationComparison), featureTables(), diagnostics].filter(Boolean).join('\n\n');
-
-let readmeUpdated = false;
-try {
-  const readmePath = resolve(repositoryRoot, 'README.md');
-  const original = await readFile(readmePath, 'utf8');
-  const start = '<!-- BENCHMARKS:START -->', end = '<!-- BENCHMARKS:END -->';
-  if (original.split(start).length !== 2 || original.split(end).length !== 2 || original.indexOf(start) > original.indexOf(end)) throw new Error('README must contain exactly one ordered BENCHMARKS:START / BENCHMARKS:END marker pair');
-  const updated = original.slice(0, original.indexOf(start) + start.length) + '\n\n' + generatedBlock + '\n\n' + original.slice(original.indexOf(end));
-  await persist(readmePath, updated);
-  readmeUpdated = true;
-} catch (error) { globalErrors.push(`README update: ${error.message}`); }
-
+const generatedAt = new Date().toISOString();
+const workflowUrl = process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY
+  ? (process.env.GITHUB_SERVER_URL ?? 'https://github.com') + '/' + process.env.GITHUB_REPOSITORY + '/actions/runs/' + process.env.GITHUB_RUN_ID : null;
 const report = {
-  schema_version: 2, generated_at: generatedAt,
-  status: counts.unsuccessful === 0 && globalErrors.length === 0 ? 'passed' : 'failed',
-  source_revision: sourceRevision, reference_commit: referenceCommit, reference_version: inventory?.reference_version,
-  workflow_url: workflowUrl, counts, readme_updated: readmeUpdated,
-  runtimes: { julia: runtimeMetadata(julia), cordis: runtimeMetadata(cordis), baseline: runtimeMetadata(previous) },
-  errors: globalErrors, features: rows,
-  comparisons: { refactor: refactorComparison, optimization: optimizationComparison, components: componentsComparison, isolation: isolationComparison },
-  architecture: compactArchitecture(architectureComparison),
+  schema_version: 3, generated_at: generatedAt, source_revision: sourceRevision, reference_commit: referenceCommit,
+  reference_version: inventory?.reference_version, workflow_url: workflowUrl, status, counts, errors,
+  runtimes: { julia: { ...julia, features: undefined }, cordis: { ...cordis, features: undefined } },
+  features: rows, architecture: architecture && { ...architecture, after: current && { ...current, definitions: undefined } }, axioms: paper, isolation, kernels,
 };
 await persist(resolve(resultsRoot, 'latest.json'), JSON.stringify(report, null, 2) + '\n');
-const readmeDiagnostic = globalErrors.filter(error => error.startsWith('README update:')).map(error => `\n\n${escapeCell(error)}`).join('');
-await persist(resolve(resultsRoot, 'report.md'), '# Cordis.jl benchmark comparison\n\n' + generatedBlock.replace('(benchmark/results/architecture.svg)', '(architecture.svg)') + readmeDiagnostic + '\n');
-if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, '# Cordis.jl benchmarks\n\n' + metadata + '\n\n' + summary + '\n\n' + renderComponents(componentsComparison) + '\n\n' + renderIsolation(isolationComparison) + '\n');
-console.log(`${counts.ok}/${counts.total} measured feature comparisons passed; report ${report.status}.`);
-for (const error of globalErrors) console.error(error);
-process.exitCode = report.status === 'passed' ? 0 : 1;
+for (const [filename, contents] of diagrams) await persist(resolve(resultsRoot, filename), contents);
+
+const cell = value => String(value ?? 'unavailable').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
+const number = value => Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—';
+const ratio = value => positive(value) ? value.toLocaleString('en-US', { maximumSignificantDigits: 3 }) + '×' : '—';
+const repository = process.env.GITHUB_REPOSITORY ?? 'D3MZ/Cordis.jl';
+const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
+  ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
+const rowsText = rows.map(row => '| ' + [
+  row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
+  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), row.status,
+].join(' | ') + ' |');
+const readme = [
+  '# Benchmarks', '',
+  'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : ''), '',
+  cell(julia?.version) + ' / Node ' + cell(cordis?.version) + ' · ' + cell(julia?.machine?.cpu) + ' · one execution thread · GC enabled.', '',
+  'Median ns per complete operation, including acquisition and cleanup; startup and warmup excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia process; Node allocation counts are unavailable.', '',
+  '## Axiomatic checks', '',
+  '![Measured FR–DP responses](benchmark/results/axioms.svg)', '',
+  '![Source ownership and dependencies](benchmark/results/architecture.svg)', '',
+  'Observed replacement behavior covers ' + matrixSize + ' parameters. Source inspection covers ' + cell(current?.summary?.files) + ' files and ' + cell(current?.features?.length) + ' features; ' + cell(current?.summary?.unresolved_field_mutations) + ' mutations remain statically unresolved. [Raw evidence](benchmark/results/latest.json).', '',
+  '## All features', '',
+  '| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Status |',
+  '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+  ...rowsText, '',
+  ...rows.filter(row => row.policy_difference).map(row => row.id + ': ' + cell(row.policy_difference.compared) + '; implementation policy differences are retained in the raw evidence.'), '',
+  ...(errors.length ? ['## Failed checks', '', ...errors.map(error => '- ' + cell(error)), ''] : []),
+].join('\n');
+await persist(resolve(repositoryRoot, 'README.md'), readme);
+console.log(counts.matched + '/' + counts.total + ' upstream comparisons; ' + status);
+for (const error of errors) console.error(error);
+process.exitCode = status === 'passed' ? 0 : 1;

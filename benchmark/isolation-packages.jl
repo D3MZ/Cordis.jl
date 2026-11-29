@@ -1,4 +1,4 @@
-"Observe caller activation throughout a genuine resolve in an independently owned project."
+
 function packageprojectisolation()
     original = Base.active_project()
     mktempdir() do directory

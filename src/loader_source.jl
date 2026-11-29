@@ -20,7 +20,6 @@ Base.showerror(io::IO, error::ConfigFileError) = begin
     isnothing(error.location) || print(io, " (", error.location.line, ':', error.location.column, ')')
 end
 
-
 mutable struct IncludeSource
     loader::Any
     path::String
@@ -47,7 +46,7 @@ function watchsource!(source)
         event.timedout || source.stopped || refresh!(source)
     end
 end
-function IncludeSource(loader::Loader, path::AbstractString; defaults=nothing, patches=Any[], watch=false, origin=nothing)
+function IncludeSource(loader::Loader, path::AbstractString; defaults=nothing, patches=(), watch=false, origin=nothing)
     absolute = only(modulepaths(loader, (path,)))
     source = IncludeSource(loader, absolute, defaults, deepcopy(Any[patches...]), Any[], nothing, EntryJournal(),
         false, false, ReentrantLock(), nothing, nothing, Dict{Tuple,SourceLocation}(), Dict{Tuple,Any}(), Dict{String,Any}(), nothing, origin)
@@ -58,7 +57,7 @@ function IncludeSource(loader::Loader, path::AbstractString; defaults=nothing, p
 end
 function includesource(loader::Loader, configuration, origin::SourceOrigin)
     source = IncludeSource(loader, configuration["path"]; defaults=get(configuration, "initial", nothing),
-        patches=get(configuration, "patches", Any[]), watch=get(configuration, "watch", false), origin)
+        patches=get(Vector{Any}, configuration, "patches"), watch=get(configuration, "watch", false), origin)
     refresh!(source; strict=true)
 end
 function drainwrites!(source)
@@ -85,7 +84,7 @@ function journalchange(change)
         changes = Dict{String,Any}(key => get(change.after, key, missing) for key in names
             if !isequal(get(before, key, missing), get(change.after, key, missing)))
         parent = isnothing(change.before) || !ismissing(change.from) ? change.parent : missing
-        JournalRecord(:upsert; created=isnothing(change.before), parent, position=change.position, changes)
+        JournalRecord(:upsert, isnothing(change.before), parent, change.position, changes)
     end
 end
 function _includecommit!(source, change)
@@ -155,9 +154,12 @@ function _yaml_integer(constructor,node)
     number=parse(BigInt,digits;base)*sign
     typemin(Int)<=number<=typemax(Int) ? Int(number) : number
 end
-configformat(path) = lowercase(splitext(path)[2]) == ".json" ? :json : lowercase(splitext(path)[2]) == ".toml" ? :toml : :yaml
+function configformat(path)
+    extension = lowercase(splitext(path)[2])
+    extension == ".json" ? :json : extension == ".toml" ? :toml : :yaml
+end
 configdata(text, ::Val{:json}) = JSON3.read(text, Any)
-configdata(text, ::Val{:toml}) = get(TOML.parse(text), "entries", Any[])
+configdata(text, ::Val{:toml}) = get(Vector{Any}, TOML.parse(text), "entries")
 function configdata(text, ::Val{:yaml})
     expression = (constructor, node) -> Dict("__juliaExpr" => node.value)
     mapping = (constructor, node) -> YAML.construct_mapping(Dict{Any,Any}, constructor, node; strict_unique_keys=true)
@@ -241,13 +243,10 @@ function expressionlocation(source::IncludeSource, id::AbstractString, path, exp
 end
 const yamlescapes = Dict('0'=>'\0', 'a'=>'\a', 'b'=>'\b', 't'=>'\t', 'n'=>'\n', 'v'=>'\v', 'f'=>'\f', 'r'=>'\r', 'e'=>'\e',
     'N'=>'\u0085', '_'=>'\u00a0', 'L'=>'\u2028', 'P'=>'\u2029')
-function expressionscalar(node)
-    if node isa YAML.MappingNode
-        pair = findfirst(pair -> first(pair).value == "__juliaExpr", node.value)
-        isnothing(pair) ? node : last(node.value[pair])
-    else
-        node
-    end
+expressionscalar(node) = node
+function expressionscalar(node::YAML.MappingNode)
+    pair = findfirst(pair -> first(pair).value == "__juliaExpr", node.value)
+    isnothing(pair) ? node : last(node.value[pair])
 end
 function scalarbounds(characters, node)
     first, stop = Int(node.start_mark.index), Int(node.end_mark.index) - 1
@@ -298,13 +297,11 @@ function scalarexpressionlocation(source, path, expression, offset, node)
         characterlocation(source, text, characters, position)
     end
 end
-"Map a zero-based decoded expression character offset through YAML/JSON quoting."
 function expressionlocation(source::IncludeSource, path, expression::AbstractString, offset::Integer=0)
     keys = Tuple(path)
     node = expressionscalar(get(source.nodes, keys, nothing))
     node isa YAML.ScalarNode && node.value == expression ? scalarexpressionlocation(source, keys, expression, offset, node) : sourcelocation(source, keys)
 end
-
 
 function _applysource!(source)
     lock(source.mutex) do
@@ -345,10 +342,9 @@ function sourceboundary!(operation, source; invalid=false)
     source
 end
 function readsource!(source)
-    if !isfile(source.path)
-        isnothing(source.text) && !isnothing(source.defaults) || throw(SystemError("config file does not exist", 2))
+    if isnothing(source.text) && !isnothing(source.defaults) && !isfile(source.path)
         initial = deepcopy(Any[source.defaults...])
-        _stableids!(initial, Any[])
+        _stableids!(initial, ())
         atomicwrite(source.path, _configtext(source.path, initial))
     end
     text = read(source.path, String)
@@ -386,7 +382,6 @@ function publishsource!(source)
     publication.changedpatches && _persistpatches!(source)
 end
 function mergesource!(source)
-    isfile(source.path) || throw(SystemError("config file disappeared", 2))
     actual = read(source.path, String)
     (source.invalid || actual != source.text) && refresh!(source)
     source.invalid || publishsource!(source)
@@ -408,7 +403,6 @@ end
 
 stop!(source::IncludeSource) = close(source)
 
-"Wait source-backed entry lifecycles, propagating the retained source failure."
 function Base.wait(source::IncludeSource)
     isnothing(source.error) || throw(source.error)
     loaderwait(source.loader)

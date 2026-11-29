@@ -1,6 +1,5 @@
-# Pinned HTTP.jl 2.16 WebSocket boundary. Its public close polls every 50 ms.
-# The same frame/lock/final-close operations are retained here; read-task
-# completion replaces polling, with the same five-second peer deadline.
+
+
 public closewebsocket, websocketclosed, waitwebsocket
 export send, receive
 function websocketboundary(callback)
@@ -44,8 +43,6 @@ function closewebsocket(socket::HTTP.WebSockets.WebSocket,body=HTTP.WebSockets.C
     nothing
 end
 
-# These are the WebSocket feature's declared lifecycle and message operations.
-# Other features do not inspect HTTP.jl's reader task, channel, or close flags.
 send(socket::HTTP.WebSockets.WebSocket,value) = HTTP.WebSockets.send(socket,value)
 receive(socket::HTTP.WebSockets.WebSocket) = HTTP.WebSockets.receive(socket)
 websocketclosed(socket::HTTP.WebSockets.WebSocket) = HTTP.WebSockets.isclosed(socket)

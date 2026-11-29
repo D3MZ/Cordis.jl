@@ -2,9 +2,7 @@ benchmark/.reference/
 benchmark/node/node_modules/
 benchmark/results/*.json
 benchmark/results/*.md
-!benchmark/results/README.md
 !benchmark/results/latest.json
-!benchmark/results/report.md
 benchmark/results/*.log
 benchmark/results/*.tmp
 *.jl.cov

@@ -86,7 +86,7 @@ function emit(watcher::FsWatcher,event::Union{Symbol,AbstractString},args...)
     name=Symbol(event)
     hooks=lock(watcher.guard) do
         admitted=!watcher.closed && admitwatchevent!(watcher,Val(name),args)
-        admitted ? copy(get(watcher.hooks,name,Any[])) : Any[]
+        admitted ? copy(get(watcher.hooks,name,())) : ()
     end
     name===:error && isempty(hooks) && !watcher.closed && _watchwarn(first(args))
     foreach(hooks) do hook
@@ -230,7 +230,7 @@ function _scanwatch(tree::LocalWatchTree)
     if tree.directory
         visitwatch!(snapshot,tree,tree.root,watchstat(tree.root))
     else
-        stats=try nativestat(tree.root) catch; nothing end
+        stats=watchstat(tree.root)
         stats===nothing || !isfile(stats) || (snapshot.files[tree.root]=nativeversion(stats))
     end
     parent=watchparent(tree.root)
@@ -238,8 +238,7 @@ function _scanwatch(tree::LocalWatchTree)
     snapshot.directories,snapshot.files
 end
 function watchplan(previous,proposed,monitored,directories)
-    shared=intersect(keys(previous),keys(proposed))
-    changed=filter(path->previous[path]≠proposed[path],shared)
+    changed=(path for path in keys(proposed) if haskey(previous,path) && previous[path]≠proposed[path])
     (;changed,removed=setdiff(keys(monitored),directories),added=setdiff(directories,keys(monitored)))
 end
 function runwatchmonitor!(tree,path,monitor)

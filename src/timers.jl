@@ -1,4 +1,3 @@
-"""Scope-owned timers. Delays are milliseconds, matching Cordis."""
 struct TimerService
     ctx::Context
 end
@@ -31,7 +30,6 @@ function canceltimer!(registration::TimerRegistration, cleanup)
     nothing
 end
 
-"Own a native timer and its inverse; callback policy is supplied independently."
 function timereffect(callback, service::TimerService, seconds; label, interval=0.0, cleanup=Returns(nothing))
     registration = TimerRegistration(nothing, nothing, true)
     registration.owner = effect(service.ctx; label) do
@@ -157,7 +155,6 @@ delivertick!(completion::Channel{TickResult}) = put!(completion, TickResult(fals
 
 function delivertick!(iterator::TickIterator)
     completion = lock(iterator.guard) do
-        # Termination drains pending requests under this same lock.
         popat!(iterator.pending, 1, nothing)
     end
     delivertick!(completion)
@@ -185,7 +182,6 @@ struct DeferredCall <: TimerAction
 end
 struct SkippedCall <: TimerAction end
 
-"Pure timer policy: elapsed time and policy select an action, without acquiring resources."
 timerdecision(::DebouncePolicy, delay, elapsed) = DeferredCall(delay)
 timerdecision(::ThrottlePolicy{true}, delay, elapsed) = elapsed >= delay ? ImmediateCall() : DeferredCall(delay - elapsed)
 timerdecision(::ThrottlePolicy{false}, delay, elapsed) = elapsed >= delay ? ImmediateCall() : SkippedCall()

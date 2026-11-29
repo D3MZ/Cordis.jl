@@ -34,15 +34,15 @@ jobs:
       CORDIS_BENCH_SAMPLES: '1000'
       CORDIS_VALIDATE_ONLY: 'false'
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24.22.3
           cache: npm
           cache-dependency-path: benchmark/node/package-lock.json
-      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9 # v2
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9
         with:
           version: 1.13.4
           arch: x64
@@ -51,36 +51,17 @@ jobs:
           mkdir -p benchmark/results
           npm ci --prefix benchmark/node
           julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
+      - name: Check source format
+        id: sourcecheck
+        run: julia --startup-file=no benchmark/sourcecheck.jl
       - name: Build pinned Cordis reference
+        id: reference
         run: node benchmark/prepare-reference.mjs 2>&1 | tee benchmark/results/reference.log
-      - name: Prepare pinned Julia comparisons
-        run: |
-          node benchmark/prepare-comparisons.mjs 2>&1 | tee benchmark/results/comparison-reference.log
-          julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
-      - name: Measure pinned Julia baseline
-        id: before
-        if: always()
-        continue-on-error: true
-        env:
-          CORDIS_JULIA_RESULTS: ${{ github.workspace }}/benchmark/results/before.json
-        run: julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 benchmark/.reference/baseline/benchmark/run.jl 2>&1 | tee benchmark/results/before.log
       - name: Measure Julia features
         id: julia
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl 2>&1 | tee benchmark/results/julia.log
-      - name: Measure dependency-index baseline
-        if: always()
-        continue-on-error: true
-        env:
-          CORDIS_OPTIMIZATION_RESULTS: ${{ github.workspace }}/benchmark/results/optimization-before.json
-        run: julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 benchmark/optimization.jl 2>&1 | tee benchmark/results/optimization-before.log
-      - name: Measure dependency-index candidate
-        if: always()
-        continue-on-error: true
-        env:
-          CORDIS_OPTIMIZATION_RESULTS: ${{ github.workspace }}/benchmark/results/optimization-after.json
-        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/optimization.jl 2>&1 | tee benchmark/results/optimization-after.log
       - name: Measure Cordis features
         id: cordis
         if: always()
@@ -88,27 +69,31 @@ jobs:
         env:
           CORDIS_BENCH_SAMPLES: '30'
         run: node --expose-internals --unhandled-rejections=strict benchmark/node/run.mjs 2>&1 | tee benchmark/results/node.log
-      - name: Measure optional native kernels
+      - name: Measure allocation kernels
+        id: kernels
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/kernels.jl 2>&1 | tee benchmark/results/kernels.log
-      - name: Measure actual Components implementations
-        if: always()
-        continue-on-error: true
-        env:
-          CORDIS_BENCH_SAMPLES: '1000'
-        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/components.jl 2>&1 | tee benchmark/results/components.log
       - name: Measure feature ownership
+        id: isolation
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/isolation.jl 2>&1 | tee benchmark/results/isolation.log
       - name: Inspect feature boundaries
+        id: architecture
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/architecture.jl 2>&1 | tee benchmark/results/architecture.log
+      - name: Check paper semantics and independent replacement
+        id: paper
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/paper.jl 2>&1 | tee benchmark/results/paper.log
       - name: Compare observations and publishable measurements
         id: report
         if: always()
+        env:
+          CORDIS_BENCHMARK_STEPS: ${{ toJSON(steps) }}
         run: node benchmark/report.mjs
       - name: Update current main benchmark report
         if: >-
@@ -121,7 +106,7 @@ jobs:
         run: node benchmark/publish-results.mjs
       - name: Preserve measurements and diagnostics
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: benchmark-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: |

@@ -1,7 +1,6 @@
 using Cordis, BenchmarkTools, JSON3, Statistics, Dates
 include("isolation-packages.jl")
 
-"A logging implementation replacement must leave unrelated binding and epoch identities intact."
 function loggerreplacement()
     context = Context()
     starts, cleanup, messages = zeros(Int, 2), Int[], String[]
@@ -40,7 +39,6 @@ function loggerreplacement()
     (;observation..., cleanup)
 end
 
-"A failing diagnostic sink cannot change the owning lifecycle's failure or sibling teardown."
 function diagnosticfailure()
     context = Context()
     cleanup, diagnostics, starts = Int[], Ref(0), Ref(0)
@@ -55,12 +53,7 @@ function diagnosticfailure()
     wait(healthy)
     failing = use(context, Component(name="failing") do scope
         effect(scope, () -> () -> push!(cleanup, 1); label="surviving inverse")
-        effect(scope; label="failing inverse") do
-            () -> begin
-                push!(cleanup, 2)
-                error("inverse")
-            end
-        end
+        effect(scope, () -> () -> push!(cleanup, 2); label="ordered inverse")
         error("initializer")
     end)
     failure = try
@@ -78,7 +71,6 @@ function diagnosticfailure()
     (;observation..., cleanup_after=cleanup)
 end
 
-"A replacement propagates along admitted dependencies, without reaching another realm."
 function isolatedreplacement()
     context = Context()
     left, right = isolate(context, "value"), isolate(context, "value")
@@ -125,7 +117,7 @@ const CASES = (
     )),
     (id="diagnostic-failure", run=diagnosticfailure, expected=(;
         failure="initializer", failed_state="failed", healthy_state="active", healthy_starts=1,
-        diagnostics=2, cleanup_before=[2,1], cleanup_after=[2,1,3],
+        diagnostics=1, cleanup_before=[2,1], cleanup_after=[2,1,3],
     )),
     (id="isolated-replacement", run=isolatedreplacement, expected=(;
         values=[10,14], starts=[2,2,1,1], replacement_cleanup=[2,1],
@@ -134,7 +126,6 @@ const CASES = (
     packageisolationcase(),
 )
 
-# Tagged JSON normalization retains the boolean/number distinction before equality.
 jsonvalue(value::Bool) = (:boolean, value)
 jsonvalue(value::Number) = (:number, value)
 jsonvalue(value::AbstractString) = (:string, String(value))

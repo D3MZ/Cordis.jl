@@ -14,7 +14,6 @@ const packages = {
   'package-manager': 'package-manager', create: 'create', 'logger-console': 'logger-console',
 };
 
-// Import actual workspace build products. HMR's module boundaries are retained.
 export async function reference(name) {
   const [packageName, ...subpath] = name.split('/');
   const directory = packages[packageName];
@@ -23,9 +22,6 @@ export async function reference(name) {
   const built = join(referenceRoot, 'packages', directory, 'lib', filename);
   try { await access(built); }
   catch {
-    // Upstream's release build bundles entrypoints but only emits declarations
-    // for helper modules. Compile those exact sources when a kernel case needs
-    // their exported API; never substitute a reimplementation.
     const requireReference=createRequire(join(referenceRoot,'package.json'));
     const esbuild=requireReference('esbuild');
     await mkdir(dirnamePath(built),{recursive:true});

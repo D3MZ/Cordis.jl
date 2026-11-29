@@ -52,8 +52,7 @@ function measurefeature(scenario;seconds,samples,validateonly)
     validateonly && return Dict("status"=>"verified","observation"=>actual,"expected"=>expected)
     benchmark = @benchmarkable $callback() evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
     trial = BenchmarkTools.run(benchmark)
-    # Each sample contains one complete operation. Initial warmup and observation
-    # comparison precede timing; code generation within an operation stays inside.
+
     Dict(
         "status"=>"ok","observation"=>actual,"expected"=>expected,
         "timing"=>Dict("median_ns"=>median(trial.times),"mean_ns"=>mean(trial.times),

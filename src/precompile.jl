@@ -1,9 +1,5 @@
 using PrecompileTools: @setup_workload, @compile_workload
 
-# Compile ordinary startup composition once into the package image. Every owner
-# is drained before this temporary local filesystem scope closes. This executes
-# only during precompilation; process, network and signal boundaries are compiled
-# by signature without executing them.
 @setup_workload begin
     @compile_workload mktempdir() do directory
         configuration = joinpath(directory, "config.json")
@@ -34,7 +30,5 @@ precompile(Core.kwcall, (NamedTuple{(:input,:output),Tuple{Base.PipeEndpoint,IOC
     typeof(worker_main), Dict{String,Any}))
 precompile(templateurl, (String, String))
 
-# Compile the native process diagnostic without writing to process stdio or
-# raising an exception during package construction.
 precompile(Core.kwcall, (NamedTuple{(:backtrace,),Tuple{Bool}}, typeof(showerror),
     IOContext{Base.PipeEndpoint}, PackageOperationError, Vector{Base.StackTraces.StackFrame}))

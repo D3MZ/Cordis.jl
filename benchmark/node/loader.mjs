@@ -36,7 +36,6 @@ async function filesystem(ctx, directory) {
 async function includeFixture(callback, { initial = [{ id: 'a', name: 'plugin', disabled: true, config: { value: 1 } }], extension = '.json', patches = [], files = {} } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'cordis-include-'));
   const path = join(directory, 'config' + extension);
-  // JSON is a YAML subset, accepted by both actual include readers.
   await writeFile(path, JSON.stringify(initial));
   for (const [name, data] of Object.entries(files)) await writeFile(join(directory, name), JSON.stringify(data));
   const ctx = new Context();
@@ -106,7 +105,6 @@ export function registerLoader(cases) {
   }), expected: ['first', 'plugin', 2, false, 1, true, 1, 1] });
   cases.set('L02', { run: async () => {
     let imports = 0; const component = (ctx, config) => {};
-    // The real namespace-import cache belongs to the host module loader.
     return loaderFixture(async (loader, ctx, original) => {
       const directory = await mkdtemp(join(tmpdir(), 'cordis-import-'));
       try {
@@ -461,7 +459,6 @@ async function daemonFixture(timeout) {
 
 async function projectFixture(callback) {
   const directory = await mkdtemp(join(tmpdir(), 'cordis-package-'));
-  // Detect the actual installed executable, without declaring an invented version.
   const version = await childProcess('npm', ['--version']);
   await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', packageManager: 'npm@' + version.output.trim() }));
   try { return await callback(directory); } finally { await rm(directory, { recursive: true, force: true }); }

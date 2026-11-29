@@ -5,7 +5,7 @@ function _staticlocate(root::URIs.URI,path,base=root)
     uri = normalizedurl(URIs.resolvereference(base,_encodepath(path)))
     startswith(string(uri),string(root)) ? uri : nothing
 end
-"A consumed opening byte followed by the remaining owned file stream."
+
 struct _PrefixedRead{I<:IO} <: IO
     prefix::IOBuffer
     source::I
@@ -27,12 +27,8 @@ function copybody!(destination::IO,stream::_PrefixedRead)
     copybody!(destination,stream.source)
 end
 function staticcontenttype(ref,filename)
-    try
-        open(ref) do sniff
-            sniffmime(sniff,filename)
-        end
-    catch
-        mimetype(filename)
+    open(ref) do sniff
+        sniffmime(sniff,filename)
     end
 end
 contentdisposition(filename,mode) = mode=="attachment" ? "attachment; filename*=UTF-8''"*_encodecomponent(filename) : mode=="inline" ? "inline" : nothing

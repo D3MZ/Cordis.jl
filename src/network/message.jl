@@ -1,6 +1,5 @@
-# Shared HTTP message operations: values and encodings, independent of clients,
-# servers, routing and service contexts. IO bodies are explicitly owned by the
-# message until consumed, closed, or handed to a caller as a stream.
+
+
 public httpoptions, httpheaders, bodybytes, bodytext!, copybody!, encodebody,
        decodeurlcomponent, normalizedurl, decodeurlform, normalizemethod, querystring, requestport
 export bytes, blob, formdata
@@ -27,11 +26,11 @@ FilePart(data,name;type="application/octet-stream") = FilePart(bodybytes(data),S
 struct FormData{T}
     entries::T
 end
-FormData(;kwargs...) = FormData(collect(pairs(kwargs)))
+FormData(;kwargs...) = FormData(pairs(kwargs))
 struct URLForm{T}
     entries::T
 end
-URLForm(;kwargs...) = URLForm(collect(pairs(kwargs)))
+URLForm(;kwargs...) = URLForm(pairs(kwargs))
 
 httpoptions(::Nothing) = Dict{Symbol,Any}()
 httpoptions(options) = Dict{Symbol,Any}(Symbol(key)=>value for (key,value) in pairs(options))
@@ -48,7 +47,7 @@ bodybytes(value::IO) = read(value)
 bodybytes(value) = bodybytes(JSON3.write(value))
 bodytext!(data) = bodytext!(bodybytes(data))
 function bodytext!(content::Vector{UInt8})
-    length(content)>=3 && view(content,1:3)==UInt8[0xef,0xbb,0xbf] && deleteat!(content,1:3)
+    length(content)>=3 && (content[1],content[2],content[3]) == (0xef,0xbb,0xbf) && deleteat!(content,1:3)
     decodetext!(content)
 end
 function copybody!(destination::IO,source::IO)
@@ -76,7 +75,6 @@ copybody!(destination::IO,source) = write(destination,source)
 formescape(value) = replace(URIs.escapeuri(string(value)),"%20"=>"+")
 querystring(entries) = join((formescape(key)*"="*formescape(value) for (key,value) in entries if value !== nothing),"&")
 
-"Raw response. Its body is an owned IO stream for native network requests."
 mutable struct HTTPResponse
     status::Int
     headers::Dict{String,String}
@@ -100,7 +98,7 @@ Base.String(response::HTTPResponse) = bodytext!(bytes(response))
 Base.close(response::HTTPResponse) = response.body isa IO ? close(response.body) : nothing
 blob(response::HTTPResponse) = Blob(bytes(response);type=get(response.headers,"content-type",""))
 function decodeurlform(data)
-    map(filter(!isempty,split(String(data),'&'))) do item
+    map(eachsplit(String(data),'&';keepempty=false)) do item
         fields=split(item,'=';limit=2)
         decodefield=value->decodeurlcomponent(replace(value,"+"=>" "))
         decodefield(first(fields))=>decodefield(length(fields)>1 ? last(fields) : "")
@@ -154,6 +152,5 @@ function normalizemethod(value)
     normalized = uppercase(original)
     normalized ∈ ("DELETE","GET","HEAD","OPTIONS","POST","PUT") ? normalized : original
 end
-
 
 requestport(uri) = isempty(uri.port) ? (uri.scheme ∈ ("https","wss") ? 443 : 80) : parse(Int,uri.port)

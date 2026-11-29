@@ -1,6 +1,5 @@
 import Reseau
 
-"SOCKS endpoint with explicit version and DNS location."
 struct SOCKSProxy
     url::URIs.URI
     version::Int
@@ -118,8 +117,6 @@ function socksconnect(proxy::SOCKSProxy,host,port;socket=nothing,tls=false,timeo
     end
 end
 
-# HTTP.jl does not expose an arbitrary connected-stream client. This narrow adapter
-# uses its pinned HTTP/1 parser, while framing, TLS and SOCKS remain native Julia.
 mutable struct _ConnectedResponseBody{B<:IO,I,F} <: IO
     body::B
     io::I

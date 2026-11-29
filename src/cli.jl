@@ -2,7 +2,6 @@ export CLI, CommandSpec, ParameterSpec, OptionSpec, TokenStream, CLIToken, CLISy
        nexttoken!, pushtoken!, drain!, registercommand!, registertype!, parameters, option!, alias!,
        parsecommand, execute!, helptext, resolvecommand
 
-"A token carries quotation independently of its text."
 struct CLIToken
     content::String
     quoted::Bool
@@ -74,7 +73,7 @@ function drain!(input::TokenStream)
         input.position = ncodeunits(input.source) + 1
         prefix * suffix
     else
-        # The argv form deliberately leaves pushback outside its drain.
+
         value = join(input.argv[input.position:end], ' ')
         input.position = length(input.argv) + 1
         value
@@ -251,8 +250,6 @@ function option!(command::CommandSpec, declaration::AbstractString; description=
     command
 end
 
-# User parsers are the exception boundary. Token classification, declaration
-# resolution and final default application remain ordinary value transformations.
 function parseparameter(parameter::ParameterSpec, source)
     try
         invokecallback(parameter.parser.parse, source)

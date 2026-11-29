@@ -25,7 +25,7 @@ end
 LogStore() = LogStore(0, 1000, Any[], LogExporter[], 0)
 loggingstate!(context::Context) = attachment!(LogStore, context, LogStore)::LogStore
 _loglevel(level::Integer) = Int(level)
-_loglevel(level::Logging.LogLevel) = level >= Logging.Error ? 0 : level >= Logging.Warn ? 1 : level >= Logging.Info ? 2 : 3
+_loglevel(level::Logging.LogLevel) = count(>(level), (Logging.Error,Logging.Warn,Logging.Info))
 const LOG_LEVELS = (; debug=3, info=2, warn=1, error=0, off=-1)
 _loglevel(level) = get(LOG_LEVELS, Symbol(level), 2)
 _levelname(level) = (:error,:warn,:info,:debug)[clamp(_loglevel(level)+1,1,4)]
@@ -63,7 +63,6 @@ function exportlog!(target::LogExporter, message, threshold)
     nothing
 end
 
-"Exporter iteration is live; removed entries compact only after the outermost callback returns."
 function exportlog!(store::LogStore, message, threshold)
     store.depth += 1
     try
@@ -104,7 +103,6 @@ end
 exporter(callback,context::Context;kwargs...) = exporter(context,callback;kwargs...)
 logbuffer(context::Context) = copy(loggingstate!(context).messages)
 function logcapacity!(context::Context,capacity::Integer)
-    capacity >= 0 || throw(ArgumentError("log capacity must be nonnegative"))
     store = loggingstate!(context)
     store.capacity = capacity
     excess = max(0, length(store.messages) - capacity)
@@ -158,7 +156,6 @@ formattoken(token, arguments, cursor, options, message) = token == "%%" ? "%" : 
 logtrailing(value, options, message) = string(value)
 logtrailing(value::Union{AbstractDict,AbstractArray,NamedTuple}, options, message) = string(logformatter(options.formatters, 'o')(value, options, message))
 
-"Pure argument formatting; the local cursor consumes placeholders without copying or shifting the argument tuple."
 function formatmessage(message; color=false, maxlength=10240, formatters=NamedTuple())
     format, arguments = logarguments(message.args)
     options = (; color, maxlength, formatters)
@@ -191,7 +188,6 @@ logtimestamp(timestamp, value) = isempty(string(timestamp)) ? "" : Dates.format(
 logdifference(::Nothing, message, showdiff, code, color) = ""
 logdifference(previous::Real, message, showdiff, code, color) = showdiff ? _colorize(" +" * _logelapsed(message.timestamp - previous), code, color) : ""
 
-"Pure terminal rendering: a message and previous timestamp produce text and the next timestamp."
 function renderlog(message, previous=nothing; timestamp=false, color=false, maxlength=10240, formatters=NamedTuple(), showdiff=false, label=NamedTuple())
     layout = logheading(message, label, color)
     timeprefix = logtimestamp(timestamp, message.timestamp)

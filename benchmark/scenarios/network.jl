@@ -123,7 +123,7 @@ function registernetwork!(cases)
             sleep(0.02);text!(res,"slow");nothing
         end
         timeout=try httpget(http,_networkurl(server,"/slow");timeout=2);"" catch error;string(error.code);end
-        # The response arrives before the delayed body becomes available.
+
         bodyserver=HTTP.listen!("127.0.0.1",0) do stream
             HTTP.setstatus(stream,200);HTTP.setheader(stream,"content-type"=>"text/plain")
             HTTP.startwrite(stream);write(stream,"late-");flush(stream);sleep(0.1);write(stream,"body")
@@ -336,7 +336,7 @@ function registernetwork!(cases)
             outside=first(server.state.routes).callback(ServerRequest("GET","/../escape";params=Dict("path"=>"../escape")),nothing,()->nothing).status
             Any[missing.status,String(missing),excluded.status,String(excluded),nested.status,String(nested),httpget(http,_networkurl(other,"/missing")),outside]
         finally
-            nothing # the enclosing context owns this isolated server
+            nothing
         end
     end
 end

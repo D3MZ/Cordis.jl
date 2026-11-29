@@ -119,7 +119,6 @@ function _proxy(client::HTTPClient,url,config)
     proxyagent(client,bypass ? nothing : source)
 end
 
-"Resolve client policy and middleware, then transfer the duplex connection to its owner."
 function httpupgrade(own,connect,client::HTTPClient,url,options=nothing)
     config=resolveconfig(client,options)
     uri=configuredurl(url,config;websocket=true)
@@ -225,8 +224,7 @@ function request(client::HTTPClient,url,options=nothing;kwargs...)
         throw(cancellation.reason[]===nothing ? requesterror(error,uri) : cancellation.reason[])
     finally
         dispose(timerhandle)
-        # Caller abort remains connected while a returned streaming body is live.
-        # HTTP's RequestContext owns the cancellation, just as Fetch's signal does.
+
     end
 end
 (client::HTTPClient)(url,options=nothing;kwargs...) = request(client,url,options;kwargs...)

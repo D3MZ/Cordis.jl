@@ -16,21 +16,15 @@ nativefirstslice(ranges,promised) = promised.range===:signed ||
     (promised.range===:unsigned && first(ranges).start>=0 && something(first(ranges).stop,0)>=0)
 rangesize(::Nothing) = nothing
 rangesize(stats::FsStats) = isfile(stats) && stats.size>=0 ? stats.size : nothing
-function rangestats(provider,location,ifmatch)
-    try
-        ifmatch===nothing ? fsstat(provider,location;follow=true) : _versionstat(provider,location,ifmatch)
-    catch error
-        ifmatch===nothing || rethrow()
-        nothing
-    end
-end
+rangestats(provider,location,::Nothing) = fsstat(provider,location;follow=true)
+rangestats(provider,location,ifmatch) = _versionstat(provider,location,ifmatch)
 readplan(ranges,firstnative,::Nothing) = firstnative ? (first(ranges),Base.tail(ranges)) : (ByteSlice(0,nothing),ranges)
 readplan(ranges,firstnative,size::Int) = (ByteSlice(slicerange(ranges,size)...),())
 function readsource(ref,provider,promised,ifmatch,native)
     checked=ifmatch!==nothing && !native ? _versionstat(provider,ref.url,ifmatch) : nothing
     firstnative=nativefirstslice(ref.slices,promised)
     composed=promised.range!==:none && !isempty(ref.slices) && !(firstnative && length(ref.slices)==1)
-    query=composed && checked===nothing && (ifmatch===nothing || promised.conditional_stat)
+    query=composed && checked===nothing && promised.conditional_stat
     stats=query ? rangestats(provider,ref.url,ifmatch) : checked
     range,remaining=readplan(ref.slices,firstnative,composed ? rangesize(stats) : nothing)
     version=native ? ifmatch : nothing
@@ -62,7 +56,7 @@ end
 Base.read(ref::FileRef;kwargs...) = open(read,ref;kwargs...)
 function Base.read(ref::FileRef, ::Type{String}; ifmatch=nothing)
     bytes = read(ref; ifmatch)
-    length(bytes) >= 3 && bytes[1:3] == UInt8[0xef,0xbb,0xbf] && deleteat!(bytes, 1:3)
+    length(bytes) >= 3 && (bytes[1],bytes[2],bytes[3]) == (0xef,0xbb,0xbf) && deleteat!(bytes, 1:3)
     decodetext!(bytes)
 end
 readjson(ref::FileRef; kwargs...) = JSON3.read(read(ref, String; kwargs...))
@@ -73,9 +67,7 @@ readjson(ref::DirEntryRef{<:FileRef};kwargs...) = readjson(ref.reference;kwargs.
 Base.read(fs::FileSystem, path; kwargs...) = read(file(fs, path); kwargs...)
 Base.read(fs::FileSystem, path, ::Type{String}; kwargs...) = read(file(fs, path), String; kwargs...)
 
-_writesource(value::AbstractString) = Vector{UInt8}(codeunits(value))
-_writesource(value::AbstractVector{UInt8}) = copy(value)
-_writesource(value::IO) = value
+_writesource(value::AbstractString) = codeunits(value)
 _writesource(value) = value
 function _writetarget(fs::FileSystem, mounted::FsMount, location::Location; exclusive=false, atomic=false)
     exclusive || atomic ? canonicalwritetarget(fs,mounted,location) : (mounted,location)
@@ -113,14 +105,6 @@ function temporaryentry(provider,parent,mode)
     fswrite(provider,candidate,UInt8[];exclusive=true,mode)
     candidate,fsidentity(provider,candidate)
 end
-function committedversion(provider,location)
-    try
-        fsstat(provider,location;follow=true).version
-    catch
-        nothing
-    end
-end
-retryfilesystem(code) = (state,error)->error isa FsError && error.code===code
 function commitreplacement(provider,temporary,location,ifmatch)
     ifmatch===nothing || _versionstat(provider,location,ifmatch)
     fsrename(provider,temporary,location)
@@ -131,14 +115,14 @@ function _atomicwrite(fs::FileSystem,mounted::FsMount,location::Location,source;
     previous=optionalstat(provider,location)
     selectedmode=mode===nothing && previous!==nothing ? previous.mode : mode
     parent=directorylocation(_location(URIs.URI(location.uri;path=replace(location.uri.path,r"[^/]+/?$"=>""))))
-    temporary,identity=Base.retry(()->temporaryentry(provider,parent,selectedmode);delays=(0.0,),check=retryfilesystem(:AlreadyExists))()
+    temporary,identity=temporaryentry(provider,parent,selectedmode)
     committed=false
     try
         fswrite(provider,temporary,source;mode=selectedmode)
         identity=fsidentity(provider,temporary)
-        Base.retry(()->commitreplacement(provider,temporary,location,ifmatch);delays=(0.02*attempt for attempt in 1:10),check=retryfilesystem(:Busy))()
+        commitreplacement(provider,temporary,location,ifmatch)
         committed=true
-        FsWrite(committedversion(provider,location))
+        FsWrite(fsstat(provider,location;follow=true).version)
     finally
         committed || !sameidentity(provider,temporary,identity) || fsremove(provider,temporary;force=true)
     end
@@ -197,7 +181,7 @@ Base.mkdir(ref::DirRef; kwargs...) = mkdir(ref.fs, ref; kwargs...)
 function Base.readdir(fs::FileSystem, path=".")
     location = directorylocation(resolve(fs, path))
     map(fsreaddir(requiremount(fs, location).provider, location)) do entry
-        child = resolvepath([entry.name],location)
+        child = resolvepath((entry.name,),location)
         reference = entry.type === :file ? FileRef(fs,child,(),false) : entry.type === :directory ?
             DirRef(fs,directorylocation(child)) : OtherRef(fs,child)
         DirEntryRef(reference,entry.type)
@@ -283,7 +267,7 @@ function copyentry(::Val{:directory},fs,from,to,stats;recursive,dereference,excl
     copydirectory(fs,to,something(mode,stats.mode,0o777))
     source,target=directorylocation(from),directorylocation(to)
     foreach(listing) do entry
-        cp(fs,resolvepath([entry.name],source),resolvepath([entry.name],target);recursive,dereference,exclusive,atomic=false,mode)
+        cp(fs,resolvepath((entry.name,),source),resolvepath((entry.name,),target);recursive,dereference,exclusive,atomic=false,mode)
     end
     FsWrite()
 end
@@ -297,7 +281,6 @@ function copyentry(::Val{:symlink},fs,from,to,stats;recursive,dereference,exclus
 end
 function copyentry(::Val{:file},fs,from,to,stats;recursive,dereference,exclusive,atomic,mode)
     open(file(fs,from)) do source
-        # Open and check the source before a target is truncated.
         initial = read(source, 65536)
         write(file(fs, to), Iterators.flatten(((initial,), Iterators.Stateful(StreamChunks(source))));
             mode=mode === nothing ? stats.mode : mode, exclusive, atomic)
