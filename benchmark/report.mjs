@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { execFileSync } from 'node:child_process';
 import { architectureSvg, axiomaticSvg, substitutionSvg, unavailableSvg } from './architecture-svg.mjs';
 import { verifyEvidence } from './evidence.mjs';
+import { compareTimings } from './statistics.mjs';
 
 const benchmarkRoot = dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = dirname(benchmarkRoot);
@@ -101,7 +102,7 @@ if (process.env.GITHUB_ACTIONS === 'true') {
   let steps;
   try { steps = JSON.parse(process.env.CORDIS_BENCHMARK_STEPS ?? 'null'); }
   catch (error) { errors.push('Workflow outcomes: ' + error.message); }
-  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper', 'substitution', 'ownershipreview', 'evidencechecks']) {
+  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper', 'substitution', 'ownershipreview', 'evidencechecks', 'statisticschecks']) {
     if (steps?.[name]?.outcome !== 'success') errors.push('Workflow step did not succeed: ' + name);
   }
 }
@@ -119,7 +120,9 @@ checkMeasurementSource(julia?.revision);
 if (julia?.revision !== cordis?.revision) errors.push('Runtime measurements describe different source revisions');
 if (julia?.machine?.cpu !== cordis?.machine?.cpu) errors.push('Runtime measurements describe different CPUs');
 if (cordis?.parameters?.automatic_environment_proxy !== false) errors.push('Upstream automatic environment proxy must be disabled');
-if (!Number.isSafeInteger(julia?.parameters?.minimum_samples) || julia.parameters.minimum_samples !== Math.min(julia.parameters.samples, 5) || julia.parameters.minimum_samples < 1) errors.push('Julia minimum sample count is invalid');
+for (const [label, runtime] of [['Cordis.jl', julia], ['Cordis', cordis]]) {
+  if (runtime?.parameters?.minimum_samples !== 30 || !Number.isSafeInteger(runtime.parameters.samples) || runtime.parameters.samples < 30 || runtime.parameters.sampling !== 'fixed-after-pilot') errors.push(label + ': invalid confirmation sampling policy');
+}
 
 function measuredTiming(timing) {
   return positive(timing?.median_ns) && Number.isSafeInteger(timing?.samples) && timing.samples > 0 && timing.evaluations_per_sample === 1;
@@ -129,7 +132,7 @@ function measured(row) {
     isDeepStrictEqual(row.observation, row.expected) && measuredTiming(row.timing);
 }
 function compactTiming(timing) {
-  const keys = ['median_ns', 'minimum_ns', 'p99_ns', 'samples', 'evaluations_per_sample', 'allocation_bytes', 'allocations', 'gc_median_ns'];
+  const keys = ['median_ns', 'minimum_ns', 'p99_ns', 'samples', 'evaluations_per_sample', 'allocation_bytes', 'allocations', 'gc_median_ns', 'target_samples', 'raw_ns'];
   return Object.fromEntries(keys.filter(key => owns(timing, key)).map(key => [key, timing[key]]));
 }
 function compareFeature(id) {
@@ -137,12 +140,13 @@ function compareFeature(id) {
   const failures = [];
   if (!measured(native)) failures.push('Cordis.jl: ' + (native?.error ?? native?.status ?? 'missing'));
   if (!measured(upstream)) failures.push('Cordis: ' + (upstream?.error ?? upstream?.status ?? 'missing'));
-  if (native?.timing?.samples < julia?.parameters?.minimum_samples) failures.push('Cordis.jl: insufficient timing samples');
+  const statistical = compareTimings(native?.timing, upstream?.timing, requiredIds.length);
+  if (statistical.direction === 'unverified') errors.push(id + ': fixed-sample statistical evidence missing or inconsistent');
   if (!isDeepStrictEqual(native?.expected, upstream?.expected) || !isDeepStrictEqual(native?.observation, upstream?.observation)) failures.push('Runtime observations differ');
   if (!nonnegativeInteger(native?.timing?.allocation_bytes) || !nonnegativeInteger(native?.timing?.allocations)) failures.push('Allocation measurements missing');
   const status = failures.length ? 'failed' : 'ok';
   return {
-    ...indexed.get(id), status, errors: failures,
+    ...indexed.get(id), status, errors: failures, statistical,
     observation: native?.observation, upstream_observation: upstream?.observation,
     julia_timing: measured(native) ? compactTiming(native.timing) : null,
     cordis_timing: measured(upstream) ? compactTiming(upstream.timing) : null,
@@ -236,6 +240,7 @@ const workflowUrl = process.env.GITHUB_RUN_ID && process.env.GITHUB_REPOSITORY
 const report = {
   schema_version: 4, generated_at: generatedAt, source_revision: sourceRevision, reference_commit: referenceCommit,
   reference_version: inventory?.reference_version, workflow_url: workflowUrl, status, counts, errors,
+  statistical_method: { method: 'binomial median order-statistic intervals; ratio bounds by division', familywise_alpha: 0.05, comparisons: requiredIds.length, minimum_samples: 30, assumptions: 'fixed confirmation sample sizes chosen from separate pilots; within-runtime timings treated as independent and identically distributed; no inference across machines or runs' },
   runtimes: { julia: { ...julia, features: undefined }, cordis: { ...cordis, features: undefined } },
   features: rows, architecture: architecture && { ...architecture, after: current && { ...current, definitions: undefined } }, axioms: paper, isolation, kernels,
   substitution, ownership_review: ownershipReview, evidence,
@@ -251,11 +256,11 @@ const repository = process.env.GITHUB_REPOSITORY ?? 'D3MZ/Cordis.jl';
 const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
   ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
 const escapeHtml = value => String(value ?? 'unavailable').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/[\r\n]+/g, ' ');
-const htmlRow = values => '<tr>' + values.map((value, index) => '<td' + (index >= 2 && index <= 8 ? ' align="right"' : '') + '>' + escapeHtml(value) + '</td>').join('') + '</tr>';
+const htmlRow = values => '<tr>' + values.map((value, index) => '<td' + (index >= 2 ? ' align="right"' : '') + '>' + escapeHtml(value) + '</td>').join('') + '</tr>';
 const rowsText = rows.map(row => htmlRow([
-  row.id, row.contract, speedup(row.cordis_over_julia),
-  milliseconds(row.julia_timing?.median_ns), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples),
-  milliseconds(row.cordis_timing?.median_ns), number(row.cordis_timing?.samples),
+  row.id, row.contract, row.status !== 'ok' ? '—' : row.statistical.direction === 'unverified' ? 'Unverified' : row.statistical.direction === 'inconclusive' ? 'Inconclusive' : speedup(row.cordis_over_julia),
+  milliseconds(row.julia_timing?.median_ns), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations),
+  milliseconds(row.cordis_timing?.median_ns),
 ]));
 const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'full-family-witnesses' ? 'feature-family coverage' : 'evidence incomplete';
 const readme = [
@@ -270,8 +275,8 @@ const readme = [
   '## Performance', '',
   "<table>",
   "<thead>",
-  "<tr><th rowspan=\"2\">ID</th><th rowspan=\"2\">Measured operation</th><th rowspan=\"2\">Speedup</th><th colspan=\"4\">Cordis.jl</th><th colspan=\"2\">Cordis</th></tr>",
-  "<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Samples</th><th>Median (ms)</th><th>Samples</th></tr>",
+  "<tr><th rowspan=\"2\">ID</th><th rowspan=\"2\">Measured operation</th><th rowspan=\"2\">Speedup</th><th colspan=\"3\">Cordis.jl</th><th>Cordis</th></tr>",
+  "<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>",
   "</thead>",
   "<tbody>",
   ...rowsText,

@@ -51,18 +51,18 @@ function measurefeature(scenario;seconds,samples,validateonly)
     samejson(actual,expected) || return Dict("status"=>"mismatch","observation"=>actual,"expected"=>expected,"error"=>"Julia observation differs from the feature contract")
     validateonly && return Dict("status"=>"verified","observation"=>actual,"expected"=>expected)
     benchmark = @benchmarkable $callback() evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
-    trial = BenchmarkTools.run(benchmark)
-    for sample in length(trial.times)+1:min(samples,5)
-        additional = BenchmarkTools.run(benchmark; seconds, samples=1, warmup=false)
-        push!(trial,only(additional.times),only(additional.gctimes),additional.memory,additional.allocs)
-    end
+    pilot = BenchmarkTools.run(benchmark; seconds=60.0, samples=3)
+    pilotmedian = median(pilot.times)
+    target = floor(Int, clamp(seconds*1e9/pilotmedian, 30, samples))
+    trial = BenchmarkTools.run(benchmark; seconds=max(60.0,20*target*pilotmedian/1e9), samples=target, warmup=false)
+    length(trial.times)==target || error("Confirmation trial did not reach its fixed sample size")
 
     Dict(
         "status"=>"ok","observation"=>actual,"expected"=>expected,
         "timing"=>Dict("median_ns"=>median(trial.times),"mean_ns"=>mean(trial.times),
             "minimum_ns"=>minimum(trial.times),"p99_ns"=>quantile(trial.times,0.99),
             "stddev_ns"=>length(trial.times)>1 ? std(trial.times) : 0.0,
-            "samples"=>length(trial.times),"evaluations_per_sample"=>1,
+            "samples"=>length(trial.times),"target_samples"=>target,"evaluations_per_sample"=>1,
             "allocation_bytes"=>trial.memory,"allocations"=>trial.allocs,
             "gc_median_ns"=>median(trial.gctimes),"raw_ns"=>trial.times),
     )
@@ -70,6 +70,7 @@ end
 function main()
     seconds = parse(Float64,get(ENV,"CORDIS_BENCH_SECONDS","0.2"))
     samples = parse(Int,get(ENV,"CORDIS_BENCH_SAMPLES","100"))
+    seconds>0 && isfinite(seconds) && samples>=30 || error("Confirmation sampling requires positive seconds and at least 30 samples")
     selected = Set(filter(!isempty,split(get(ENV,"CORDIS_FEATURES",""),',')))
     validateonly = get(ENV,"CORDIS_VALIDATE_ONLY","false")=="true"
     output = get(ENV,"CORDIS_JULIA_RESULTS",joinpath(BENCHMARK_ROOT,"results","julia.json"))
@@ -80,7 +81,7 @@ function main()
         "reference_commit"=>INVENTORY["reference_commit"],"generated_at"=>string(now(UTC))*"Z",
         "machine"=>Dict("cpu"=>first(Sys.cpu_info()).model,"architecture"=>string(Sys.ARCH),
             "os"=>string(Sys.KERNEL),"threads"=>Threads.nthreads(:default),"interactive_threads"=>Threads.nthreads(:interactive),"memory_bytes"=>Sys.total_memory()),
-        "parameters"=>Dict("seconds"=>seconds,"samples"=>samples,"minimum_samples"=>min(samples,5),"evals"=>1,"gc_enabled"=>true,"validate_only"=>validateonly),
+        "parameters"=>Dict("seconds"=>seconds,"samples"=>samples,"minimum_samples"=>30,"sampling"=>"fixed-after-pilot","evals"=>1,"gc_enabled"=>true,"validate_only"=>validateonly),
         "features"=>rows,
     )
     writejson(output,report)

@@ -66,8 +66,6 @@ jobs:
         id: cordis
         if: always()
         continue-on-error: true
-        env:
-          CORDIS_BENCH_SAMPLES: '30'
         run: node --expose-internals --unhandled-rejections=strict benchmark/node/run.mjs 2>&1 | tee benchmark/results/node.log
       - name: Measure allocation kernels
         id: kernels
@@ -104,6 +102,11 @@ jobs:
         if: always()
         continue-on-error: true
         run: node benchmark/evidence-fixtures.mjs
+      - name: Check statistical comparisons
+        id: statisticschecks
+        if: always()
+        continue-on-error: true
+        run: node benchmark/statistics-fixtures.mjs
       - name: Compare observations and publishable measurements
         id: report
         if: always()

@@ -22,6 +22,7 @@ for (const [filename, name] of [['core.mjs','registerCore'],['filesystem.mjs','r
 }
 const seconds = Number(process.env.CORDIS_BENCH_SECONDS ?? '0.2');
 const samples = Number(process.env.CORDIS_BENCH_SAMPLES ?? '100');
+if (!(seconds > 0 && Number.isFinite(seconds) && Number.isSafeInteger(samples) && samples >= 30)) throw new Error('Confirmation sampling requires positive seconds and at least 30 samples');
 const validateOnly = process.env.CORDIS_VALIDATE_ONLY === 'true';
 const output = process.env.CORDIS_NODE_RESULTS ?? resolve(benchmarkRoot, 'results/node.json');
 const revision = (directory) => {
@@ -38,7 +39,7 @@ const report = {
   revision: revision(repositoryRoot)+(changed ? '+dirty' : ''), reference_commit: referenceCommit,
   generated_at: new Date().toISOString(),
   machine: {cpu:cpus()[0].model, architecture:arch(), os:platform(), threads:1, memory_bytes:totalmem()},
-  parameters: {seconds,samples,evals:1,gc_enabled:true,validate_only:validateOnly,execution_arguments:process.execArgv,automatic_environment_proxy:process.env.NODE_USE_ENV_PROXY==='1'},
+  parameters: {seconds,samples,minimum_samples:30,sampling:'fixed-after-pilot',evals:1,gc_enabled:true,validate_only:validateOnly,execution_arguments:process.execArgv,automatic_environment_proxy:process.env.NODE_USE_ENV_PROXY==='1'},
   features: Object.fromEntries(inventory.features.map(feature=>[feature.id,{status:'not_run'}])),
 };
 async function persist() {
@@ -64,15 +65,21 @@ for (const feature of inventory.features) {
       if (!isDeepStrictEqual(observation,expected)) row={status:'mismatch',observation,expected,error:'Cordis observation differs from the feature contract'};
       else if (validateOnly) row={status:'verified',observation,expected};
       else {
-        const bench=new Bench({time:seconds*1000,iterations:samples,warmupTime:Math.min(50,seconds*200),warmupIterations:2,retainSamples:true,subtractTimerOverhead:false});
-        bench.add(id,scenario.run,{async:asynchronous});
-        await bench.run();
-        const result=bench.tasks[0].result;
-        if (result.state!=='completed') throw result.error ?? new Error('Benchmark did not complete: '+result.state);
-        const latency=result.latency;
+        const measure = async (iterations, warmup) => {
+          const bench = new Bench({time:0,iterations,warmup,warmupTime:Math.min(50,seconds*200),warmupIterations:2,retainSamples:true,subtractTimerOverhead:false});
+          bench.add(id,scenario.run,{async:asynchronous});
+          await bench.run();
+          const result=bench.tasks[0].result;
+          if (result.state!=='completed') throw result.error ?? new Error('Benchmark did not complete: '+result.state);
+          return result.latency;
+        };
+        const pilot = await measure(3,true);
+        const target = Math.floor(Math.min(samples,Math.max(30,seconds*1000/pilot.p50)));
+        const latency = await measure(target,false);
+        if (latency.samplesCount!==target) throw new Error('Confirmation trial did not reach its fixed sample size');
         row={status:'ok',observation,expected,timing:{
           median_ns:latency.p50*1e6,mean_ns:latency.mean*1e6,minimum_ns:latency.min*1e6,
-          p99_ns:latency.p99*1e6,stddev_ns:latency.sd*1e6,samples:latency.samplesCount,
+          p99_ns:latency.p99*1e6,stddev_ns:latency.sd*1e6,samples:latency.samplesCount,target_samples:target,
           evaluations_per_sample:1,allocation_bytes:null,allocations:null,
           raw_ns:latency.samples?.map(sample=>sample*1e6),
         }};
