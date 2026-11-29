@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: benchmarks-${{ github.ref }}
   cancel-in-progress: true
@@ -54,7 +58,7 @@ jobs:
       - name: Check source format
         id: sourcecheck
         run: julia --startup-file=no benchmark/sourcecheck.jl
-      - name: Build pinned Cordis reference
+      - name: Build pinned Cordis runtime
         id: reference
         run: node benchmark/prepare-reference.mjs 2>&1 | tee benchmark/results/reference.log
       - name: Measure Julia features
