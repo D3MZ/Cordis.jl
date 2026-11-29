@@ -31,9 +31,18 @@ function cliwitness()
         handle = alias!(command, "alternate")
         registered = resolvecommand(cli, TokenStream("alternate")) === command
         wait(dispose(handle))
-        (; owner_matches=command.owner === cli, owner_declaration=string(fieldtype(CommandSpec, :owner)),
-            handle_type=string(nameof(typeof(command.handle))), alias_registered=registered,
-            alias_removed=!haskey(cli.aliases, "alternate"), original_preserved=cli.aliases["probe"] === command)
+        observation = (; owner_matches=command.owner === cli,
+            owner_declaration=string(nameof(fieldtype(typeof(command), :owner))),
+            owner_concrete=isconcretetype(fieldtype(typeof(command), :owner)),
+            action_concrete=isconcretetype(fieldtype(typeof(command), :action)),
+            parameters_concrete=isconcretetype(fieldtype(typeof(command), :parameters)),
+            handle_type=string(nameof(typeof(command.handle))),
+            handle_declared=fieldtype(typeof(command), :handle) === EffectHandle,
+            handle_initialized=isdefined(command, :handle), handle_owner=command.handle.owner === context,
+            alias_registered=registered, alias_removed=!haskey(cli.aliases, "alternate"),
+            original_preserved=cli.aliases["probe"] === command)
+        wait(dispose(command.handle))
+        (; observation..., command_removed=isempty(cli.commands) && !haskey(cli.aliases, "probe"))
     finally
         wait(dispose(context))
     end
@@ -98,13 +107,14 @@ function ownershipfindings(observations, expected)
                 "The returned object has the same identity and receives the request config object; HTTPResponse is declared in src/network/message.jl."],
             limitations=["This is a witnessed production path, not a universal type assertion about arbitrary middleware or custom transports.",
                 "A structural write across feature ownership does not by itself demonstrate an unrelated functional failure."]),
-        (; cli..., id="command-construction", definition="registercommand!", root="command", fields=["handle"], operation="=", owner_feature="CLI",
-            classification="local-constructor-analysis-gap", evidence=["CommandSpec construction precedes assignment of its EffectHandle in registercommand!."],
-            limitations=["The witness exercises the public registration path; it is not a proof about arbitrary constructor methods."]),
-        [(; cli..., id="command-owner-" * label, definition="alias!", root="cli", fields=["aliases"], operation, owner_feature="CLI on public registration path",
-            classification="declared-any-boundary", evidence=["registercommand!(cli::CLI, ...) stores cli in command.owner; alias! reads that owner.",
-                "The witness observes alias registration and cleanup preserving the original command; CommandSpec.owner remains declared Any."],
-            limitations=["The general static receiver remains unresolved because the default CommandSpec constructor accepts arbitrary owner values."])
+        (; cli..., id="command-construction", definition="CommandSpec", root="command", fields=["handle"], operation="new", owner_feature="CLI",
+            classification="concrete-constructor-ownership", evidence=["The CommandSpec inner constructor creates and stores its declared EffectHandle before effect acquisition publishes the command.",
+                "The witness verifies a concrete owner, action and parameter tuple, an initialized handle owned by the CLI context, and complete command cleanup."],
+            limitations=["The runtime witness covers public registration and disposal; it does not claim arbitrary future constructor extensions preserve these invariants."]),
+        [(; cli..., id="command-owner-" * label, definition="alias!", root="cli", fields=["aliases"], operation, owner_feature="CLI",
+            classification="concrete-owner-boundary", evidence=["CommandSpec stores its owner in type parameter O; public registration constructs CommandSpec with O = CLI, and alias! reads that owner.",
+                "Reflection verifies the instantiated owner field is concrete CLI; alias registration and cleanup preserve the original command, and handle disposal removes it."],
+            limitations=["The witness verifies the concrete public registration path, not every possible downstream constructor extension."])
             for (label, operation) in (("assignment", "="), ("cleanup", "delete!"))]...,
         [(; yaml..., id="yaml-resolver-" * label, operation) for (label, operation) in (("filter", "filter!"), ("assignment", "="))]...,
         [(; websocket..., id="websocket-" * field, definition, fields=[field], operation="=")
@@ -128,7 +138,9 @@ function main()
         expected = (;
             http=(; native_transport=true, response_type="HTTPResponse", same_response=true, original_config_empty=true,
                 replaced_config=true, assigned_request_config=true, marker=17),
-            cli=(; owner_matches=true, owner_declaration="Any", handle_type="EffectHandle", alias_registered=true, alias_removed=true, original_preserved=true),
+            cli=(; owner_matches=true, owner_declaration="CLI", owner_concrete=true, action_concrete=true, parameters_concrete=true,
+                handle_type="EffectHandle", handle_declared=true, handle_initialized=true, handle_owner=true,
+                alias_registered=true, alias_removed=true, original_preserved=true, command_removed=true),
             yaml=(; resolver_type="YAML.Resolver", separate_tables=true, sibling_unchanged=true, defaults_unchanged=true, parsed_id="probe"),
             replacement=(; selected_module="Cordis", selected_file="core.jl", dictionary_unchanged=true, replacements=0),
             websocket=(; socket_type="HTTP.WebSockets.WebSocket", fields_present=true, helpers_present=true))

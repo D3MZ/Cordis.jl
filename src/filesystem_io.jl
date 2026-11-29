@@ -1,6 +1,3 @@
-_checkversion(value::Nothing) = nothing
-_checkversion(value::AbstractString) = nothing
-_checkversion(value) = throw(ArgumentError("ifmatch must be a version string"))
 function _versionstat(provider::FsProvider, location::Location, expected)
     try
         matchversion(fsstat(provider, location; follow=true), expected, location)
@@ -20,6 +17,10 @@ rangestats(provider,location,::Nothing) = fsstat(provider,location;follow=true)
 rangestats(provider,location,ifmatch) = _versionstat(provider,location,ifmatch)
 readplan(ranges,firstnative,::Nothing) = firstnative ? (first(ranges),Base.tail(ranges)) : (ByteSlice(0,nothing),ranges)
 readplan(ranges,firstnative,size::Int) = (ByteSlice(slicerange(ranges,size)...),())
+function readsource(ref::FileRef{Tuple{}},provider,promised,ifmatch,native)
+    ifmatch === nothing || native || _versionstat(provider,ref.url,ifmatch)
+    fsread(provider,ref.url;ifmatch=native ? ifmatch : nothing).stream
+end
 function readsource(ref,provider,promised,ifmatch,native)
     checked=ifmatch!==nothing && !native ? _versionstat(provider,ref.url,ifmatch) : nothing
     firstnative=nativefirstslice(ref.slices,promised)
@@ -32,8 +33,7 @@ function readsource(ref,provider,promised,ifmatch,native)
     source=requested ? fsread(provider,ref.url;start=range.start,stop=range.stop,ifmatch=version).stream : fsread(provider,ref.url;ifmatch=version).stream
     foldl(_slicestream,remaining;init=source)
 end
-function filestream(ref::FileRef; ifmatch=nothing)
-    _checkversion(ifmatch)
+function filestream(ref::FileRef; ifmatch::Union{Nothing,AbstractString}=nothing)
     provider=requiremount(ref.fs,ref.url).provider
     promised=capabilities(provider)
     native=ifmatch!==nothing && promised.conditional_read
@@ -128,9 +128,8 @@ function _atomicwrite(fs::FileSystem,mounted::FsMount,location::Location,source;
     end
 end
 
-function Base.write(ref::FileRef, data; mode=nothing, exclusive=false, atomic=false, ifmatch=nothing)
-    ref.sliced && throw(ArgumentError("a sliced reference is read-only"))
-    _checkversion(ifmatch)
+Base.write(ref::FileRef, data; kwargs...) = throw(ArgumentError("a sliced reference is read-only"))
+function Base.write(ref::FileRef{Tuple{}}, data; mode=nothing, exclusive=false, atomic=false, ifmatch::Union{Nothing,AbstractString}=nothing)
     exclusive && ifmatch !== nothing && throw(ArgumentError("exclusive and ifmatch cannot be combined"))
     mounted = requiremount(ref.fs, ref.url)
     provider = mounted.provider
@@ -182,7 +181,7 @@ function Base.readdir(fs::FileSystem, path=".")
     location = directorylocation(resolve(fs, path))
     map(fsreaddir(requiremount(fs, location).provider, location)) do entry
         child = resolvepath((entry.name,),location)
-        reference = entry.type === :file ? FileRef(fs,child,(),false) : entry.type === :directory ?
+        reference = entry.type === :file ? FileRef(fs,child,()) : entry.type === :directory ?
             DirRef(fs,directorylocation(child)) : OtherRef(fs,child)
         DirEntryRef(reference,entry.type)
     end
@@ -235,8 +234,7 @@ function providercopy(provider,source,target;kwargs...)
     end
 end
 function Base.cp(fs::FileSystem, source, destination; recursive=false, dereference=false,
-                 exclusive=false, atomic=false, mode=nothing, ifmatch=nothing)
-    ifmatch === nothing || throw(ArgumentError("copy does not accept ifmatch"))
+                 exclusive=false, atomic=false, mode=nothing, ifmatch::Nothing=nothing)
     from, to = resolve(fs, source), resolve(fs, destination)
     containslocation(from, to) && throw(FsError(:InvalidPath, to, "cannot copy an entry into itself or its descendants"))
     sourcemount, targetmount = requiremount(fs, from), requiremount(fs, to)

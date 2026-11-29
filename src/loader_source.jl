@@ -8,11 +8,11 @@ struct SourceLocation
     first::Int
     last::Int
 end
-struct ConfigFileError <: Exception
+struct ConfigFileError{E,L} <: Exception
     stage::Symbol
     filename::String
-    cause::Any
-    location::Union{Nothing,SourceLocation}
+    cause::E
+    location::L
 end
 Base.showerror(io::IO, error::ConfigFileError) = begin
     print(io, "failed to ", error.stage, " config file ", error.filename, ": ")
@@ -20,25 +20,44 @@ Base.showerror(io::IO, error::ConfigFileError) = begin
     isnothing(error.location) || print(io, " (", error.location.line, ':', error.location.column, ')')
 end
 
-mutable struct IncludeSource
-    loader::Any
+abstract type SourceStatus end
+struct SourceReady <: SourceStatus end
+struct SourceReadFailure{E} <: SourceStatus
+    error::E
+end
+struct SourceWriteFailure{E} <: SourceStatus
+    error::E
+end
+sourceerror(::SourceReady) = nothing
+sourceerror(status::Union{SourceReadFailure,SourceWriteFailure}) = status.error
+isrejected(::SourceStatus) = false
+isrejected(::SourceReadFailure) = true
+checksource(::SourceReady) = nothing
+checksource(status::Union{SourceReadFailure,SourceWriteFailure}) = throw(status.error)
+
+mutable struct IncludeSource{L,D,O}
+    loader::L
     path::String
-    defaults::Any
+    defaults::D
     patches::Vector{Any}
     snapshot::Vector{Any}
     text::Union{Nothing,String}
     journal::EntryJournal
-    invalid::Bool
+    status::SourceStatus
     stopped::Bool
     mutex::ReentrantLock
-    watcher::Any
-    error::Any
+    watcher::Union{Nothing,Task}
     locations::Dict{Tuple,SourceLocation}
     nodes::Dict{Tuple,Any}
     anonymous::Dict{String,Any}
-    writer::Any
-    origin::Any
+    writer::Union{Nothing,Task}
+    origin::O
 end
+Base.getproperty(source::IncludeSource, key::Symbol) = sourceproperty(source, Val(key))
+Base.propertynames(source::IncludeSource, private=false) = (fieldnames(typeof(source))..., :error, :invalid)
+sourceproperty(source, ::Val{key}) where key = getfield(source, key)
+sourceproperty(source, ::Val{:error}) = sourceerror(source.status)
+sourceproperty(source, ::Val{:invalid}) = isrejected(source.status)
 
 function watchsource!(source)
     while !source.stopped
@@ -49,7 +68,7 @@ end
 function IncludeSource(loader::Loader, path::AbstractString; defaults=nothing, patches=(), watch=false, origin=nothing)
     absolute = only(modulepaths(loader, (path,)))
     source = IncludeSource(loader, absolute, defaults, deepcopy(Any[patches...]), Any[], nothing, EntryJournal(),
-        false, false, ReentrantLock(), nothing, nothing, Dict{Tuple,SourceLocation}(), Dict{Tuple,Any}(), Dict{String,Any}(), nothing, origin)
+        SourceReady(), false, ReentrantLock(), nothing, Dict{Tuple,SourceLocation}(), Dict{Tuple,Any}(), Dict{String,Any}(), nothing, origin)
     attachsource!(loader, source, absolute, change -> _includecommit!(source, change))
     watch && (source.watcher = runtask(() -> watchsource!(source)))
     effect(contextof(loader), () -> () -> stop!(source); label="loader.include")
@@ -331,12 +350,13 @@ function configboundary(operation, stage, path)
         throw(ConfigFileError(stage, path, error, nothing))
     end
 end
-function sourceboundary!(operation, source; invalid=false)
+sourcefailure(status, error, constructor) = constructor(error)
+sourcefailure(::SourceReadFailure, error, ::Type{SourceWriteFailure}) = SourceReadFailure(error)
+function sourceboundary!(operation, source, constructor=SourceWriteFailure)
     try
         operation()
     catch error
-        source.invalid |= invalid
-        source.error = error
+        source.status = sourcefailure(source.status, error, constructor)
         reporterror!(source.loader, error)
     end
     source
@@ -355,15 +375,15 @@ end
 function acceptsource!(source, document)
     rebasejournal!(source.journal, source.snapshot, document.data; patches=source.patches)
     source.snapshot, source.text = document.data, document.text
-    source.invalid, source.error = false, nothing
+    source.status = SourceReady()
     _sourcelocations!(source, document.text, document.data)
     _applysource!(source)
     isempty(source.journal) || _queuewrite!(source)
 end
 function refresh!(source::IncludeSource; strict=false)
     lock(source.mutex) do
-        source.stopped || sourceboundary!(() -> acceptsource!(source, readsource!(source)), source; invalid=true)
-        !strict || isnothing(source.error) || throw(source.error)
+        source.stopped || sourceboundary!(() -> acceptsource!(source, readsource!(source)), source, SourceReadFailure)
+        strict && checksource(source.status)
         source
     end
 end
@@ -376,15 +396,19 @@ function publishsource!(source)
     publication = sourcepublication(source)
     publication.text == source.text || atomicwrite(source.path, publication.text; expected=source.text)
     source.snapshot, source.text, source.patches = publication.data, publication.text, publication.patches
-    source.journal, source.error = EntryJournal(), nothing
+    source.journal, source.status = EntryJournal(), SourceReady()
     _sourcelocations!(source, source.text, source.snapshot)
     _applysource!(source)
     publication.changedpatches && _persistpatches!(source)
 end
+publishsource!(source, ::SourceReadFailure) = source
+publishsource!(source, ::Union{SourceReady,SourceWriteFailure}) = publishsource!(source)
+refreshsource!(source, ::SourceReadFailure, actual) = refresh!(source)
+refreshsource!(source, ::Union{SourceReady,SourceWriteFailure}, actual) = actual == source.text || refresh!(source)
 function mergesource!(source)
     actual = read(source.path, String)
-    (source.invalid || actual != source.text) && refresh!(source)
-    source.invalid || publishsource!(source)
+    refreshsource!(source, source.status, actual)
+    publishsource!(source, source.status)
 end
 function flush!(source::IncludeSource)
     lock(source.mutex) do
@@ -404,7 +428,7 @@ end
 stop!(source::IncludeSource) = close(source)
 
 function Base.wait(source::IncludeSource)
-    isnothing(source.error) || throw(source.error)
+    checksource(source.status)
     loaderwait(source.loader)
     source
 end

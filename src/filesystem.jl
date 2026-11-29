@@ -5,16 +5,20 @@ import URIs
 public ishierarchical, decodename, directorylocation, resolvepath, containslocation,
        slicerange, fsinitialize!, matchversion, sameidentity, EntryRef
 
-struct FsError <: Exception
+struct FsError{L<:Union{Nothing,String},C} <: Exception
     code::Symbol
-    location::Union{Nothing,String}
+    location::L
     message::String
-    cause::Any
+    cause::C
 end
 FsError(code::Symbol, location=nothing, message=String(code); cause=nothing) =
     FsError(code, location === nothing ? nothing : string(location), String(message), cause)
-Base.showerror(io::IO, error::FsError) = print(io, error.code, ": ", error.message,
-    error.location === nothing ? "" : " (" * error.location * ")")
+function Base.showerror(io::IO, error::FsError)
+    print(io,error.code,": ",error.message)
+    showlocation(io,error.location)
+end
+showlocation(io,::Nothing) = nothing
+showlocation(io,location::String) = print(io," (",location,")")
 
 struct Location
     uri::URIs.URI
@@ -141,13 +145,13 @@ Base.isfile(stats::FsStats) = stats.type === :file
 Base.isdir(stats::FsStats) = stats.type === :directory
 Base.islink(stats::FsStats) = stats.type === :symlink
 
-struct FsRead{I<:IO}
+struct FsRead{I<:IO,V<:Union{Nothing,AbstractString}}
     stream::I
-    version::Union{Nothing,String}
+    version::V
 end
 FsRead(stream::IO; version=nothing) = FsRead(stream, version)
-struct FsWrite
-    version::Union{Nothing,String}
+struct FsWrite{V<:Union{Nothing,AbstractString}}
+    version::V
 end
 FsWrite() = FsWrite(nothing)
 struct FsEntry
@@ -181,9 +185,9 @@ end
 
 public FsMount, mountat, requiremount, mountcontains, onmountchange
 
-struct FsMount
+struct FsMount{P<:FsProvider}
     prefix::String
-    provider::FsProvider
+    provider::P
 end
 mutable struct FileSystemState
     mounts::Vector{FsMount}
@@ -286,7 +290,6 @@ struct FileRef{S<:Tuple} <: EntryRef
     fs::FileSystem
     url::Location
     slices::S
-    sliced::Bool
 end
 struct DirRef <: EntryRef
     fs::FileSystem
@@ -302,9 +305,9 @@ struct OtherRef <: EntryRef
 end
 Base.getproperty(ref::EntryRef,name::Symbol) = name===:name ? entryname(ref) : getfield(ref,name)
 Base.getproperty(ref::DirEntryRef,name::Symbol) = name ∈ (:reference,:type) ? getfield(ref,name) : getproperty(getfield(ref,:reference),name)
-file(fs::FileSystem, path) = FileRef(fs, resolve(fs, path), (), false)
+file(fs::FileSystem, path) = FileRef(fs, resolve(fs, path), ())
 directory(fs::FileSystem, path=".") = DirRef(fs, directorylocation(resolve(fs, path)))
-file(ref::DirRef, path) = FileRef(ref.fs, resolve(ref.fs, path, ref.url), (), false)
+file(ref::DirRef, path) = FileRef(ref.fs, resolve(ref.fs, path, ref.url), ())
 directory(ref::DirRef, path=".") = DirRef(ref.fs, directorylocation(resolve(ref.fs, path, ref.url)))
 entryname(ref::EntryRef) = decodename(last(rsplit(rstrip(ref.url.uri.path, '/'), '/';limit=2)), ref.url)
 entryjson(ref::EntryRef) = (url=string(ref.url), name=entryname(ref))
@@ -314,14 +317,14 @@ directory(ref::DirEntryRef{DirRef},path=".") = directory(ref.reference,path)
 Base.show(io::IO, ref::EntryRef) = print(io, nameof(typeof(ref)), "(", repr(string(ref.url)), ")")
 resolve(fs::FileSystem,ref::EntryRef) = ref.url
 
-struct ByteSlice
+struct ByteSlice{S<:Union{Nothing,Int}}
     start::Int
-    stop::Union{Nothing,Int}
+    stop::S
 end
 _byteindex(value::Nothing) = nothing
 _byteindex(value::Real) = isnan(value) ? 0 : round(Int, clamp(value, -(2^53-1), 2^53-1), RoundNearest)
 slice(ref::FileRef, start::Real=0, stop::Union{Nothing,Real}=nothing) =
-    FileRef(ref.fs, ref.url, (ref.slices..., ByteSlice(_byteindex(start), _byteindex(stop))), true)
+    FileRef(ref.fs, ref.url, (ref.slices..., ByteSlice(_byteindex(start), _byteindex(stop))))
 _bound(value::Int, size::Int) = value < 0 ? max(size + value, 0) : min(value, size)
 _bound(::Nothing, size::Int) = size
 function slicerange(slices, size::Int)

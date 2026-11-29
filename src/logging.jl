@@ -198,7 +198,7 @@ function renderlog(message, previous=nothing; timestamp=false, color=false, maxl
 end
 formatlog(message;kwargs...) = renderlog(message;kwargs...).text
 function consolelogger(context::Context;io=stderr,level=nothing,levels=Dict(),timestamp=false,color=get(io,:color,false),maxlength=10240,showdiff=false,label=NamedTuple(),formatters=NamedTuple())
-    previous = Ref{Union{Nothing,Float64}}(time())
+    previous = Ref(time())
     exporter(context;level,levels) do message
         rendered = renderlog(message,previous[];timestamp,color,maxlength,showdiff,label,formatters)
         previous[] = rendered.timestamp

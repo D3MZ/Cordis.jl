@@ -2,9 +2,13 @@ const _hopheaders = Set(("connection","keep-alive","proxy-authenticate","proxy-a
 const _reservedrequest = union(_hopheaders,Set(("host","expect")))
 const _reservedwebsocket = union(_reservedrequest,Set(("sec-websocket-key","sec-websocket-version","sec-websocket-extensions","sec-websocket-accept","content-length")))
 const _reservedresponse = union(_hopheaders,Set(("content-encoding","content-length")))
-function _blockedheaders(incoming,reserved)
-    union(reserved,(lowercase(strip(field)) for field in eachsplit(get(incoming,"connection",""),',')))
+struct BlockedHeaders{C}
+    reserved::Set{String}
+    connection::C
 end
+_blockedheaders(incoming,reserved) = BlockedHeaders(reserved,eachsplit(get(incoming,"connection",""),','))
+headernameequal(name,field) = length(name)==length(field) && all(pair->first(pair)==lowercase(last(pair)),zip(name,field))
+Base.in(name,headers::BlockedHeaders) = name ∈ headers.reserved || any(field->headernameequal(name,strip(field)),headers.connection)
 function _headermapping(mapping,isolateOrigin)
     mapping = httpheaders(mapping)
     names = keys(mapping) ∪ values(mapping)
@@ -32,20 +36,21 @@ end
 forwardheaders(incoming,plan::ProxyHeaderPlan;websocket=false) = plannedheaders(httpheaders(incoming),plan;websocket)
 function plannedheaders(incoming,plan::ProxyHeaderPlan;websocket=false)
     blocked = _blockedheaders(incoming,websocket ? _reservedwebsocket : _reservedrequest)
-    cookies = plan.isolateorigin ? ("cookie",) : ()
-    retained = (name=>incoming[name] for name in setdiff(keys(incoming),blocked,plan.renamed,cookies))
+    retained = (name=>value for (name,value) in incoming if name ∉ blocked && name ∉ plan.renamed && !(plan.isolateorigin && name=="cookie"))
     mapped = (target=>incoming[source] for (target,source) in plan.mapping if haskey(incoming,source) && source ∉ blocked && target ∉ blocked)
     Dict{String,String}(Iterators.flatten((retained,mapped)))
 end
 function isolatedheaders(headers)
-    retained = Dict(name=>headers[name] for name in setdiff(keys(headers),("set-cookie","clear-site-data")))
+    retained = Dict(name=>value for (name,value) in headers if name ∉ ("set-cookie","clear-site-data"))
     policy = haskey(headers,"content-security-policy") ? headers["content-security-policy"]*", sandbox" : "sandbox"
-    merge(retained,Dict("content-security-policy"=>policy,"x-content-type-options"=>"nosniff"))
+    retained["content-security-policy"] = policy
+    retained["x-content-type-options"] = "nosniff"
+    retained
 end
 function responseheaders(incoming;isolateOrigin=false)
     incoming = httpheaders(incoming)
     blocked = _blockedheaders(incoming,_reservedresponse)
-    retained = Dict(name=>incoming[name] for name in setdiff(keys(incoming),blocked))
+    retained = Dict(name=>value for (name,value) in incoming if name ∉ blocked)
     isolateOrigin ? isolatedheaders(retained) : retained
 end
 decodedproxyuri(uri) = normalizedurl(URIs.URI(uri;path=replace(uri.path,r"(?i)%2f|%5c"=>"/"),query=nothing,fragment=nothing))

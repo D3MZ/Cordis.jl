@@ -72,6 +72,14 @@ jobs:
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/kernels.jl 2>&1 | tee benchmark/results/kernels.log
+      - name: Verify concrete state and prepared allocations
+        id: concrete
+        if: always()
+        continue-on-error: true
+        run: |
+          for probe in benchmark/concrete-*.jl; do
+            julia --project=benchmark --startup-file=no --threads=1,0 "$probe"
+          done 2>&1 | tee benchmark/results/concrete.log
       - name: Measure feature ownership
         id: isolation
         if: always()

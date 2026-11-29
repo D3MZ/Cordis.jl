@@ -1,13 +1,13 @@
 public RouteScope, routescope, routeurl
 
-mutable struct ServerRequest
+mutable struct ServerRequest{B,P}
     url::String
     method::String
     path::String
     query::Vector{Pair{String,String}}
     headers::Dict{String,String}
-    body::Any
-    params::Any
+    body::B
+    params::P
     used::Base.RefValue{Bool}
 end
 function ServerRequest(method,url;headers=nothing,body=nothing,params=Dict{String,Any}())

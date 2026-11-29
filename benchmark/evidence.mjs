@@ -13,9 +13,9 @@ const bindingRows = [0, 4, 5, 5, 6, 7, 8, 9, 10, 11, -1];
 const expectedMatrix = requirementNames.map((_, row) => parameterNames.map((_, column) => Number(row === column || (row === 11 && column === 0))));
 const findingContracts = {
   'http-response-config': ['internal-cross-feature-write', { native_transport: true, response_type: 'HTTPResponse', same_response: true, original_config_empty: true, replaced_config: true, assigned_request_config: true, marker: 17 }],
-  'command-construction': ['local-constructor-analysis-gap', { owner_matches: true, owner_declaration: 'Any', handle_type: 'EffectHandle', alias_registered: true, alias_removed: true, original_preserved: true }],
-  'command-owner-assignment': ['declared-any-boundary', { owner_matches: true, owner_declaration: 'Any', handle_type: 'EffectHandle', alias_registered: true, alias_removed: true, original_preserved: true }],
-  'command-owner-cleanup': ['declared-any-boundary', { owner_matches: true, owner_declaration: 'Any', handle_type: 'EffectHandle', alias_registered: true, alias_removed: true, original_preserved: true }],
+  'command-construction': ['concrete-constructor-ownership', { owner_matches: true, owner_declaration: 'CLI', owner_concrete: true, action_concrete: true, parameters_concrete: true, handle_type: 'EffectHandle', handle_declared: true, handle_initialized: true, handle_owner: true, alias_registered: true, alias_removed: true, original_preserved: true, command_removed: true }],
+  'command-owner-assignment': ['concrete-owner-boundary', { owner_matches: true, owner_declaration: 'CLI', owner_concrete: true, action_concrete: true, parameters_concrete: true, handle_type: 'EffectHandle', handle_declared: true, handle_initialized: true, handle_owner: true, alias_registered: true, alias_removed: true, original_preserved: true, command_removed: true }],
+  'command-owner-cleanup': ['concrete-owner-boundary', { owner_matches: true, owner_declaration: 'CLI', owner_concrete: true, action_concrete: true, parameters_concrete: true, handle_type: 'EffectHandle', handle_declared: true, handle_initialized: true, handle_owner: true, alias_registered: true, alias_removed: true, original_preserved: true, command_removed: true }],
   'yaml-resolver-filter': ['external-representation-dependency', { resolver_type: 'YAML.Resolver', separate_tables: true, sibling_unchanged: true, defaults_unchanged: true, parsed_id: 'probe' }],
   'yaml-resolver-assignment': ['external-representation-dependency', { resolver_type: 'YAML.Resolver', separate_tables: true, sibling_unchanged: true, defaults_unchanged: true, parsed_id: 'probe' }],
   'websocket-writeclosed': ['external-representation-dependency', { socket_type: 'HTTP.WebSockets.WebSocket', fields_present: true, helpers_present: true }],
@@ -24,9 +24,9 @@ const findingContracts = {
 };
 const findingSources = {
   'http-response-config': ['src/network/http.jl', 'fetchresponse', 'response', ['config'], '=', 'HTTP client', 'HTTP messages'],
-  'command-construction': ['src/cli.jl', 'registercommand!', 'command', ['handle'], '=', 'CLI', 'CLI'],
-  'command-owner-assignment': ['src/cli.jl', 'alias!', 'cli', ['aliases'], '=', 'CLI', 'CLI on public registration path'],
-  'command-owner-cleanup': ['src/cli.jl', 'alias!', 'cli', ['aliases'], 'delete!', 'CLI', 'CLI on public registration path'],
+  'command-construction': ['src/cli.jl', 'CommandSpec', 'command', ['handle'], 'new', 'CLI', 'CLI'],
+  'command-owner-assignment': ['src/cli.jl', 'alias!', 'cli', ['aliases'], '=', 'CLI', 'CLI'],
+  'command-owner-cleanup': ['src/cli.jl', 'alias!', 'cli', ['aliases'], 'delete!', 'CLI', 'CLI'],
   'yaml-resolver-filter': ['src/loader_source.jl', '_yaml_document', 'resolver', ['implicit_resolvers'], 'filter!', 'Include source', 'external YAML.Resolver'],
   'yaml-resolver-assignment': ['src/loader_source.jl', '_yaml_document', 'resolver', ['implicit_resolvers'], '=', 'Include source', 'external YAML.Resolver'],
   'websocket-writeclosed': ['src/network/websocket_adapter.jl', 'writecloseframe!', 'socket', ['writeclosed'], '=', 'WebSockets', 'external HTTP.WebSockets.WebSocket'],
@@ -167,7 +167,17 @@ export function verifyEvidence({ substitution, review, architecture, features, r
     equal(row?.evidence_kind, reflected ? 'source-review-and-type-reflection' : 'runtime-witness', id + ': evidence kind differs');
     equal(row?.status, reflected ? 'source-reviewed' : 'passed', id + ': witness status differs');
     equal([row?.file, row?.definition, row?.root, row?.fields, row?.operation, row?.writer_feature, row?.owner_feature], findingSources[id], id + ': reviewed source target differs');
-    check(architecture?.field_ownership?.some(candidate => candidate.file === row?.file && candidate.definition === row.definition && candidate.root === row.root && candidate.operation === row.operation && isDeepStrictEqual(candidate.fields, row.fields)), id + ': reviewed source candidate is absent');
+    if (id === 'command-construction') {
+      const type = architecture?.type_ownership?.find(candidate => candidate.file === row.file && candidate.name === 'CommandSpec');
+      const constructor = architecture?.definitions?.find(candidate => candidate.file === row.file && candidate.name === 'CommandSpec');
+      check(type?.inner_constructor === true && type?.fields?.handle === 'EffectHandle', id + ': constructor-owned handle type is absent');
+      equal([type?.fields?.parameters, type?.fields?.action, type?.fields?.owner], ['P', 'F', 'O'], id + ': concrete field parameters differ');
+      equal(type?.type_parameters, ['F', 'O', 'P'], id + ': constructor type parameters differ');
+      check(['new', 'EffectHandle', 'effect'].every(reference => constructor?.references?.includes(reference)), id + ': handle construction or acquisition is absent');
+      check(!architecture?.field_ownership?.some(candidate => candidate.file === row.file && candidate.root === row.root && isDeepStrictEqual(candidate.fields, row.fields)), id + ': handle is assigned after construction');
+    } else {
+      check(architecture?.field_ownership?.some(candidate => candidate.file === row?.file && candidate.definition === row.definition && candidate.root === row.root && candidate.operation === row.operation && isDeepStrictEqual(candidate.fields, row.fields)), id + ': reviewed source candidate is absent');
+    }
   }
   equal([findings.get('http-response-config')?.writer_feature, findings.get('http-response-config')?.owner_feature], ['HTTP client', 'HTTP messages'], 'Ownership review: demonstrated foreign write was reclassified');
   const baselineGroups = inventory(review?.baseline?.groups, features, 'feature', 'Baseline audit');

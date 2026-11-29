@@ -31,66 +31,72 @@ function connectwebsocket(proxy::SOCKSProxy,uri,init)
         connectwebsocket(proxy.url,uri,init)
     end
 end
-_networkport(port) = UInt8[(port>>8)&0xff,port&0xff]
-networkbytes(value,width) = [UInt8((value>>(8*shift))&0xff) for shift in width-1:-1:0]
-_ipv4bytes(host) = networkbytes(Sockets.getaddrinfo(host,Sockets.IPv4).host,4)
 _ipaddress(type,host) = try parse(type,host) catch; nothing; end
-encodedaddress(address::Sockets.IPv4,host) = UInt8[1;networkbytes(address.host,4)]
-encodedaddress(address::Sockets.IPv6,host) = UInt8[4;networkbytes(address.host,16)]
-function encodedaddress(::Nothing,host)
+writenetwork(io,value::T) where T<:Unsigned = write(io,reinterpret(NTuple{sizeof(T),UInt8},hton(value))...)
+writeaddress(io,address::Sockets.IPv4,host) = write(io,0x01)+writenetwork(io,address.host)
+writeaddress(io,address::Sockets.IPv6,host) = write(io,0x04)+writenetwork(io,address.host)
+function writeaddress(io,::Nothing,host)
     data=codeunits(host)
     length(data)<=255 || throw(ArgumentError("SOCKS host exceeds 255 bytes"))
-    UInt8[3;UInt8(length(data));data]
+    write(io,0x03,UInt8(length(data)),data)
 end
-function _socksaddress(host,lookup)
+function writesocksaddress(io,host,lookup)
     literal=_ipaddress(Sockets.IPAddr,host)
     address=lookup && literal===nothing ? Sockets.getaddrinfo(host) : literal
-    encodedaddress(address,host)
+    writeaddress(io,address,host)
 end
-function authenticationframe(proxy)
+function proxyfield(io,::Type{T},message) where T<:Unsigned
+    try
+        ntoh(read(io,T))
+    catch error
+        error isa EOFError || rethrow()
+        throw(HTTPError(:PROXY,message))
+    end
+end
+function authenticateproxy!(io,proxy,::Val{0x02})
     username,password=codeunits(proxy.username),codeunits(proxy.password)
     max(length(username),length(password))<=255 || throw(ArgumentError("SOCKS credentials exceed 255 bytes"))
-    UInt8[1;UInt8(length(username));username;UInt8(length(password));password]
-end
-authenticateproxy!(io,proxy,::Val{0x00}) = nothing
-function authenticateproxy!(io,proxy,::Val{0x02})
-    write(io,authenticationframe(proxy))
-    read(io,2)==UInt8[1,0] || throw(HTTPError(:PROXY,"SOCKS authentication failed"))
+    write(io,0x01,UInt8(length(username)),username,UInt8(length(password)),password)
+    proxyfield(io,UInt16,"SOCKS authentication failed")==0x0100 || throw(HTTPError(:PROXY,"SOCKS authentication failed"))
     nothing
 end
+authenticateproxy!(io,proxy,::Val{0x00}) = nothing
 authenticateproxy!(io,proxy,method) = throw(HTTPError(:PROXY,"SOCKS authentication unavailable"))
-proxyaddresslength(io,::Val{0x01}) = 4
-proxyaddresslength(io,::Val{0x04}) = 16
-proxyaddresslength(io,::Val{0x03}) = Int(read(io,UInt8))
-proxyaddresslength(io,kind) = throw(HTTPError(:PROXY,"invalid SOCKS5 address"))
+const SOCKS_ADDRESS_LENGTHS = Base.ImmutableDict(0x01=>4,0x04=>16)
+proxyaddresslength(io,kind::UInt8) = kind==0x03 ? Int(read(io,UInt8)) : get(()->throw(HTTPError(:PROXY,"invalid SOCKS5 address")),SOCKS_ADDRESS_LENGTHS,kind)
 function socks5reply!(io)
-    header=read(io,4)
-    length(header)==4 && header[1]==5 && header[2]==0 || throw(HTTPError(:PROXY,"SOCKS5 connect rejected"))
-    size=proxyaddresslength(io,Val(header[4]))
-    length(read(io,size+2))==size+2 || throw(EOFError())
+    header=proxyfield(io,UInt32,"SOCKS5 connect rejected")
+    header>>16==0x0500 || throw(HTTPError(:PROXY,"SOCKS5 connect rejected"))
+    size=proxyaddresslength(io,UInt8(header & 0xff))
+    foreach(_->read(io,UInt8),1:size+2)
     nothing
 end
 sockshandshake!(io::IO,proxy::SOCKSProxy,host,port) = handshakeversion!(Val(proxy.version),io,proxy,string(host),port)
 handshakeversion!(::Val{4},io,proxy,host,port) = _socks4!(io,proxy,host,port)
 function handshakeversion!(::Val{5},io,proxy,host,port)
     credentials = !isempty(proxy.username)
-    write(io,credentials ? UInt8[5,2,0,2] : UInt8[5,1,0])
-    reply = read(io,2)
-    length(reply)==2 && reply[1]==5 || throw(HTTPError(:PROXY,"invalid SOCKS5 greeting"))
-    authenticateproxy!(io,proxy,Val(reply[2]))
-    write(io,UInt8[5;1;0;_socksaddress(string(host),proxy.lookup);_networkport(port)])
+    write(io,0x05,credentials ? 0x02 : 0x01,0x00)
+    credentials && write(io,0x02)
+    reply = proxyfield(io,UInt16,"invalid SOCKS5 greeting")
+    reply>>8==5 || throw(HTTPError(:PROXY,"invalid SOCKS5 greeting"))
+    authenticateproxy!(io,proxy,Val(UInt8(reply & 0xff)))
+    write(io,0x05,0x01,0x00)
+    writesocksaddress(io,host,proxy.lookup)
+    writenetwork(io,UInt16(port))
     socks5reply!(io)
     io
 end
 function _socks4!(io,proxy,host,port)
     address = _ipaddress(Sockets.IPv4,host)
     localdns = proxy.lookup || address !== nothing
-    bytes = localdns ? _ipv4bytes(host) : UInt8[0,0,0,1]
-    request = UInt8[4;1;_networkport(port);bytes;codeunits(proxy.username);0]
-    localdns || append!(request,UInt8[codeunits(host);0])
-    write(io,request)
-    response = read(io,8)
-    length(response)==8 && response[2]==90 || throw(HTTPError(:PROXY,"SOCKS4 connect rejected"))
+    address = localdns ? Sockets.getaddrinfo(host,Sockets.IPv4).host : UInt32(1)
+    write(io,0x04,0x01)
+    writenetwork(io,UInt16(port))
+    writenetwork(io,address)
+    write(io,proxy.username,0x00)
+    localdns || write(io,host,0x00)
+    response = proxyfield(io,UInt64,"SOCKS4 connect rejected")
+    (response>>48)&0xff==90 || throw(HTTPError(:PROXY,"SOCKS4 connect rejected"))
     io
 end
 _socksdeadline!(connection,deadline) = nothing

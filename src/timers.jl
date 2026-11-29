@@ -18,27 +18,25 @@ closetimer!(::Nothing) = nothing
 closetimer!(timer::Timer) = close(timer)
 
 mutable struct TimerRegistration
-    timer::Union{Nothing,Timer}
-    owner::Union{Nothing,EffectHandle}
     isactive::Bool
+    owner::EffectHandle
 end
 
-function canceltimer!(registration::TimerRegistration, cleanup)
+function canceltimer!(registration::TimerRegistration, timer::Timer, cleanup)
     registration.isactive = false
-    closetimer!(registration.timer)
+    close(timer)
     cleanup(registration)
     nothing
 end
 
 function timereffect(callback, service::TimerService, seconds; label, interval=0.0, cleanup=Returns(nothing))
-    registration = TimerRegistration(nothing, nothing, true)
-    registration.owner = effect(service.ctx; label) do
-        registration.timer = Timer(seconds; interval) do _
+    registration = TimerRegistration(true, EffectHandle(service.ctx, label))
+    effect(registration.owner) do
+        timer = Timer(seconds; interval) do _
             registration.isactive && callback(registration)
         end
-        () -> canceltimer!(registration, cleanup)
+        () -> canceltimer!(registration, timer, cleanup)
     end
-    registration.owner
 end
 
 function timeout(timer::TimerService, callback, delay::Real)
@@ -81,18 +79,17 @@ function interval(timer::TimerService, callback, delay::Real)
     timereffect(_ -> callback(), timer, seconds; interval=seconds, label="interval")
 end
 
-struct TickResult
+struct TickResult{V,E}
     done::Bool
-    value::Any
-    error::Any
+    value::V
+    error::E
 end
 
 mutable struct TickIterator
     guard::ReentrantLock
     pending::Vector{Channel{TickResult}}
     terminal::Union{Nothing,TickResult}
-    timer::Union{Nothing,Timer}
-    owner::Union{Nothing,EffectHandle}
+    owner::EffectHandle
 end
 
 Base.IteratorSize(::Type{TickIterator}) = Base.SizeUnknown()
@@ -125,7 +122,6 @@ finishticks!(terminal::TickResult, iterator, result) = terminal
 
 function finishticks!(::Nothing, iterator, result)
     iterator.terminal = result
-    closetimer!(iterator.timer)
     foreach(completion -> put!(completion, result), iterator.pending)
     empty!(iterator.pending)
     result
@@ -160,12 +156,15 @@ function delivertick!(iterator::TickIterator)
     delivertick!(completion)
 end
 
-function interval(timer::TimerService, delay::Real)
-    iterator = TickIterator(ReentrantLock(), Channel{TickResult}[], nothing, nothing, nothing)
-    iterator.owner = effect(timer.ctx; label="interval.iterate") do
-        seconds = max(timerseconds(delay), 0.001)
-        iterator.timer = Timer(_ -> delivertick!(iterator), seconds; interval=seconds)
-        () -> terminateticks!(iterator, TickResult(true, nothing, DisposedContext()))
+function interval(service::TimerService, delay::Real)
+    iterator = TickIterator(ReentrantLock(), Channel{TickResult}[], nothing, EffectHandle(service.ctx, "interval.iterate"))
+    seconds = max(timerseconds(delay), 0.001)
+    effect(iterator.owner) do
+        timer = Timer(_ -> delivertick!(iterator), seconds; interval=seconds)
+        () -> begin
+            close(timer)
+            terminateticks!(iterator, TickResult(true, nothing, DisposedContext()))
+        end
     end
     iterator
 end
@@ -194,14 +193,18 @@ mutable struct ScheduledCall{F,P<:TimerPolicy}
     lastcall::Float64
     timer::Union{Nothing,Timer}
     isdisposed::Bool
-    owner::Union{Nothing,EffectHandle}
+    owner::EffectHandle
+    function ScheduledCall(timer::TimerService, callback::F, delay::Real, policy::P) where {F,P<:TimerPolicy}
+        call = new{F,P}(callback, policy, Float64(delay), ReentrantLock(), -Inf, nothing, false, EffectHandle(timer.ctx, "timer.schedule"))
+        effect(() -> () -> cancelscheduled!(call), call.owner)
+        call
+    end
 end
 
 function claimscheduled!(call::ScheduledCall)
     lock(call.guard) do
         active = !call.isdisposed
         if active
-            call.timer = nothing
             call.lastcall = time_ns() / 1.0e6
         end
         active
@@ -226,7 +229,6 @@ executecall(::ImmediateCall, call, args, keywords) = call.callback(args...; keyw
 function (call::ScheduledCall)(args...; keywords...)
     action = lock(call.guard) do
         closetimer!(call.timer)
-        call.timer = nothing
         now = time_ns() / 1.0e6
         decision = call.isdisposed ? SkippedCall() : timerdecision(call.policy, call.milliseconds, now - call.lastcall)
         schedulecall!(decision, call, args, keywords, now)
@@ -240,15 +242,8 @@ function cancelscheduled!(call::ScheduledCall)
     lock(call.guard) do
         call.isdisposed = true
         closetimer!(call.timer)
-        call.timer = nothing
     end
     nothing
-end
-
-function ScheduledCall(timer::TimerService, callback, delay::Real, policy::TimerPolicy)
-    call = ScheduledCall(callback, policy, Float64(delay), ReentrantLock(), -Inf, nothing, false, nothing)
-    call.owner = effect(() -> () -> cancelscheduled!(call), timer.ctx; label="timer.schedule")
-    call
 end
 
 throttle(timer::TimerService, callback, delay::Real; trailing=true) = ScheduledCall(timer, callback, delay, ThrottlePolicy(trailing))
