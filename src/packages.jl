@@ -349,10 +349,8 @@ function templatearchive(source, destination)
 end
 function templatemetadata(registry, name)
     packageboundary(:registry, registry) do
-        mktempdir() do temporary
-            path = Downloads.download(rstrip(registry, '/') * "/" * name, joinpath(temporary, "metadata.json"))
-            JSON3.read(read(path, String), Dict{String,Any})
-        end
+        output = Downloads.download(rstrip(registry, '/') * "/" * name, IOBuffer())
+        JSON3.read(take!(output), Dict{String,Any})
     end
 end
 function templateurl(registry::AbstractString, name::AbstractString; tag="latest")

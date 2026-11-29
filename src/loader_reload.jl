@@ -171,9 +171,9 @@ function _reloadtransaction!(coordinator, roots)
     plan = reloadplan(previous.graph, canonical, resolutionchanges(previous, roots))
     invalidate!(loader, canonical)
     attempts = Dict(root => preparemodule!(loader, get(requests, root, root)) for root in plan.components)
-    following = modulesnapshot(loader)
-    newlyloaded = setdiff(keys(following.graph.edges), keys(previous.graph.edges))
-    units = reloadunits(previous.graph, following.graph, plan.components, plan.affected ∪ newlyloaded)
+    following = loader.graph
+    newlyloaded = setdiff(keys(following.edges), keys(previous.graph.edges))
+    units = reloadunits(previous.graph, following, plan.components, plan.affected ∪ newlyloaded)
     result = commitreloadunits!(coordinator, previous, attempts, requests, units, canonical)
     (; result.settled, result.aborted, plan.skipped)
 end

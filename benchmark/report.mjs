@@ -42,9 +42,10 @@ const planningObservations = {
 const kernelObservations = {
   empty_event_dispatch: null, service_lookup: 42, dependency_epoch: true, owned_byte_read: 42,
   event_dispatch: 1, event_dispatch_float: 2, bound_callable: 7, tracked_callable: 7,
+  glob_match: true, glob_miss: false,
   'notify-sparse-8': 1, 'notify-sparse-256': 1, 'notify-sparse-1024': 1, 'notify-dense-256': 257,
 };
-const zeroAllocationKernels = new Set(['empty_event_dispatch', 'service_lookup', 'dependency_epoch', 'owned_byte_read', 'bound_callable']);
+const zeroAllocationKernels = new Set(['empty_event_dispatch', 'service_lookup', 'dependency_epoch', 'owned_byte_read', 'bound_callable', 'glob_match', 'glob_miss']);
 const snapshotKernels = new Set(['notify-sparse-8', 'notify-sparse-256', 'notify-sparse-1024', 'notify-dense-256']);
 
 function namedRows(rows, names, label, key = 'name') {
@@ -115,6 +116,7 @@ checkMeasurementSource(julia?.revision);
 if (julia?.revision !== cordis?.revision) errors.push('Runtime measurements describe different source revisions');
 if (julia?.machine?.cpu !== cordis?.machine?.cpu) errors.push('Runtime measurements describe different CPUs');
 if (cordis?.parameters?.automatic_environment_proxy !== false) errors.push('Upstream automatic environment proxy must be disabled');
+if (!Number.isSafeInteger(julia?.parameters?.minimum_samples) || julia.parameters.minimum_samples !== Math.min(julia.parameters.samples, 5) || julia.parameters.minimum_samples < 1) errors.push('Julia minimum sample count is invalid');
 
 function measuredTiming(timing) {
   return positive(timing?.median_ns) && Number.isSafeInteger(timing?.samples) && timing.samples > 0 && timing.evaluations_per_sample === 1;
@@ -132,6 +134,7 @@ function compareFeature(id) {
   const failures = [];
   if (!measured(native)) failures.push('Cordis.jl: ' + (native?.error ?? native?.status ?? 'missing'));
   if (!measured(upstream)) failures.push('Cordis: ' + (upstream?.error ?? upstream?.status ?? 'missing'));
+  if (native?.timing?.samples < julia?.parameters?.minimum_samples) failures.push('Cordis.jl: insufficient timing samples');
   if (!isDeepStrictEqual(native?.expected, upstream?.expected) || !isDeepStrictEqual(native?.observation, upstream?.observation)) failures.push('Runtime observations differ');
   if (!nonnegativeInteger(native?.timing?.allocation_bytes) || !nonnegativeInteger(native?.timing?.allocations)) failures.push('Allocation measurements missing');
   const status = failures.length ? 'failed' : 'ok';
@@ -236,20 +239,20 @@ const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
   ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
 const rowsText = rows.map(row => '| ' + [
   row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
-  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), row.status,
+  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples), row.status,
 ].join(' | ') + ' |');
 const readme = [
   '# Benchmarks', '',
   'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : ''), '',
   cell(julia?.version) + ' / Node ' + cell(cordis?.version) + ' · ' + cell(julia?.machine?.cpu) + ' · one execution thread · GC enabled.', '',
-  'Median ns per complete operation, including acquisition and cleanup; startup and warmup excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia process; Node allocation counts are unavailable.', '',
+  'Median ns per complete operation, including acquisition, cleanup, child-process startup, fresh-module compilation, and requested waits. Parent benchmark startup and warmup are excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia parent process; Node and child-process allocations are unavailable. Samples = Julia / Cordis; the Julia time budget extends to collect at least ' + cell(julia?.parameters?.minimum_samples) + ' observations.', '',
   '## Axiomatic checks', '',
   '![Measured FR–DP responses](benchmark/results/axioms.svg)', '',
   '![Source ownership and dependencies](benchmark/results/architecture.svg)', '',
   'Observed replacement behavior covers ' + matrixSize + ' parameters. Source inspection covers ' + cell(current?.summary?.files) + ' files and ' + cell(current?.features?.length) + ' features; ' + cell(current?.summary?.unresolved_field_mutations) + ' mutations remain statically unresolved. [Raw evidence](benchmark/results/latest.json).', '',
   '## All features', '',
-  '| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Status |',
-  '| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |',
+  '| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Samples | Status |',
+  '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
   ...rowsText, '',
   ...rows.filter(row => row.policy_difference).map(row => row.id + ': ' + cell(row.policy_difference.compared) + '; implementation policy differences are retained in the raw evidence.'), '',
   ...(errors.length ? ['## Failed checks', '', ...errors.map(error => '- ' + cell(error)), ''] : []),

@@ -11,7 +11,7 @@ end
 JournalRecord(kind::Symbol; created=false, parent=missing, position=typemax(Int), changes=()) =
     JournalRecord(kind, created, parent, position,
         mapfoldl(pair -> string(first(pair)) => last(pair), push!, pairs(changes); init=Dict{String,Any}()))
-mutable struct EntryJournal
+struct EntryJournal
     order::Vector{String}
     records::Dict{String,JournalRecord}
 end
@@ -141,11 +141,11 @@ function _ensureids!(data, used, counter=Ref(0))
     data
 end
 
-mutable struct OverlayState
-    data::Any
+struct OverlayState{D}
+    data::D
     patches::Vector{Any}
-    owners::Dict{String,Any}
-    keyowners::Dict{Tuple{String,String},Any}
+    owners::Dict{String,Tuple{Symbol,Int,String}}
+    keyowners::Dict{Tuple{String,String},Tuple{Symbol,Int,String}}
     index::Dict{String,Any}
     diagnostics::Vector{String}
     used::Set{String}
@@ -199,22 +199,22 @@ function applypatch!(state, patch, target, position, ::Val{:update})
     end
     replacing && mountoverlay!(state, configurationchildren(target), (:embedded, position, "config"))
 end
-function applyoverlay(data, patches=())
-    result, normalized = deepcopy(data), deepcopy(Any[patches...])
-    index = configurationindex(result)
-    state = OverlayState(result, normalized, Dict{String,Any}(id => _fileowner for id in keys(index)),
-        Dict{Tuple{String,String},Any}(), index, String[], Set(keys(index)), Ref(0))
-    for (position, patch) in enumerate(normalized)
+function applyoverlay!(data, patches)
+    index = configurationindex(data)
+    state = OverlayState(data, patches, Dict(id => _fileowner for id in keys(index)),
+        Dict{Tuple{String,String},Tuple{Symbol,Int,String}}(), index, String[], Set(keys(index)), Ref(0))
+    for (position, patch) in enumerate(patches)
         target = get(state.index, get(patch, "id", nothing), nothing)
         applypatch!(state, patch, target, position, Val(patchaction(patch, target)))
     end
     (; data=state.data, patches=state.patches, owners=state.owners, keyowners=state.keyowners, diagnostics=state.diagnostics)
 end
+applyoverlay(data, patches=()) = applyoverlay!(deepcopy(data), deepcopy(Any[patches...]))
 
-mutable struct JournalRouting
-    data::Any
+mutable struct JournalRouting{D,O}
+    data::D
     patches::Vector{Any}
-    overlay::Any
+    overlay::O
     diagnostics::Vector{String}
 end
 function journalcontainer(routing, owner)
@@ -251,14 +251,14 @@ function routeaction(record, current, storage)
         !ismissing(record.parent) && parent != record.parent ? :move : :change
 end
 function routerecord!(routing, id, record, current, storage, ::Val{:remove})
-    _detach!(storage.list, id)
+    isnothing(current) || deleteat!(current.list, current.position)
 end
 function routerecord!(routing, id, record, current, storage, ::Val{:create})
     options = _applychanges!(Dict{String,Any}("id" => id), record.changes)
     placejournal!(routing, options, ismissing(record.parent) ? nothing : record.parent, record.position)
 end
 function routerecord!(routing, id, record, current, storage, ::Val{:move})
-    _detach!(storage.list, id)
+    deleteat!(current.list, current.position)
     _applychanges!(current.options, record.changes)
     placejournal!(routing, current.options, record.parent, record.position)
 end
@@ -279,8 +279,7 @@ function routejournal(data, patches, journal)
         action = routeaction(record, current, storage)
         routerecord!(routing, id, record, current, storage, Val(action))
         if action !== :change
-            routing.overlay = applyoverlay(routing.data, routing.patches)
-            routing.patches = routing.overlay.patches
+            routing.overlay = applyoverlay!(deepcopy(routing.data), routing.patches)
         end
     end
     (; data=routing.data, patches=routing.patches, diagnostics=routing.diagnostics)
