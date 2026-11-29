@@ -1,4 +1,4 @@
-using Downloads, Tar, Pkg, CodecZlib, Serialization
+using Downloads, Tar, CodecZlib, Serialization
 
 export PackageEnvironment, PackageIdentity, PackageOperationError, projectroot, environmentinfo,
        changespec, packagesnapshot, packagediff, FileBackup, FileSnapshot, backupfiles, restore!,
@@ -240,12 +240,16 @@ end
 # The child owns Pkg activation, loading paths and process environment. The parent
 # serializes its file transaction and computes the committed identity difference.
 const packageguard = ReentrantLock()
-packageoperation(name, ::Nothing) = (; action=:remove, specification=String(name))
-function packageoperation(name, value::Union{NamedTuple,AbstractDict})
+packageoperation(constructor, name, ::Nothing) = (; action=:remove, specification=String(name))
+function packageoperation(constructor, name, value::Union{NamedTuple,AbstractDict})
     options = Dict{Symbol,Any}(Symbol(key) => item for (key, item) in pairs(value))
-    (; action=haskey(options, :path) ? :develop : :add, specification=Pkg.PackageSpec(; name=String(name), options...))
+    (; action=haskey(options, :path) ? :develop : :add, specification=constructor(; name=String(name), options...))
 end
-packageoperation(name, value) = (; action=:add, specification=Pkg.PackageSpec(; name=String(name), version=value))
+packageoperation(constructor, name, value) = (; action=:add, specification=constructor(; name=String(name), version=value))
+function planpackages(package, changes)
+    constructor = package.PackageSpec
+    [packageoperation(constructor, name, value) for (name, value) in packagepairs(changes)]
+end
 function executeplan(environment::PackageEnvironment, plan)
     outcome = mktempdir() do directory
         path = joinpath(directory, "operation.bin")
@@ -268,7 +272,7 @@ function recoverpackages!(environment, backup, cause)
     end
 end
 function nativeinstall(environment::PackageEnvironment, changes)
-    operations = [packageoperation(name, value) for (name, value) in packagepairs(changes)]
+    operations = Base.invokelatest(planpackages, Base.require(@__MODULE__, :Pkg), changes)
     lock(packageguard) do
         before = packagesnapshot(environment.root)
         backup = backupfiles(joinpath.(environment.root, ("Project.toml", "Manifest.toml", "LocalPreferences.toml")))

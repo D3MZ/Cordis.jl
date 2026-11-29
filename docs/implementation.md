@@ -48,7 +48,7 @@ Hot replacement separates preparation from activation. Failed preparation preser
 
 Context resolution, lifecycle execution, events, and logging have distinct ownership. Loader operations, configuration journals, Include sources, and hot replacement have separate operation boundaries. Module generation and import state belong to Loader. Shared text, project metadata, HTTP message, MIME, stream, and atomic-publication operations remove dependencies on unrelated host implementations. The complete feature-to-file map is benchmark/architecture.json.
 
-Host services register explicitly into a context. The current package loads its host dependencies when Cordis is imported; moving those dependencies into optional package extensions is a packaging change, not an existing v1 behavior.
+Host services register explicitly into a context. Cordis imports its networking, archive, and configuration dependencies during package loading. It acquires Pkg through Julia's native loader when a native installation plan is built; constructor validation still precedes the transaction lock and backups. The first native installation bears that deferred loading cost.
 
 ## Verification and performance
 

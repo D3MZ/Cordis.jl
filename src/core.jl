@@ -156,7 +156,7 @@ rootparent(context,::Nothing) = context
 rootparent(context,parent::Context) = rootcontext(parent)
 rootcontext(context::Context) = rootparent(context,context.parent)
 function derive(context::Context;definition=context.definition,metadata...)
-    Context(context.runtime,context,context.fiber,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(metadata),definition)
+    Context(context.runtime,context,context.fiber,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(metadata...),definition)
 end
 derive(context::Context,properties::Union{NamedTuple,AbstractDict}) = derive(context;(Symbol(key) => value for (key,value) in pairs(properties))...)
 
@@ -474,7 +474,7 @@ _initialize_atworld(component::Component,context,config) = initializecomponent(c
 initialize(component::Component,context::Context,config) = invokecallback(_initialize_atworld,component,context,config)
 Base.@nospecializeinfer componentvalue(@nospecialize(component::Component)) = component
 componentvalue(value) = Component(value)
-componentalias(::Nothing,aliases,component) = component
+componentalias(::Nothing,aliases,@nospecialize(component)) = component
 function componentalias(following::Component,aliases,component)
     seen = IdDict{Any,Nothing}(component.callback => nothing)
     while haskey(aliases,following.callback)
@@ -604,7 +604,7 @@ resolveconfig(fiber::Fiber,config) = invokecallback(_resolved_atworld,fiber,conf
 
 implementationfibers(::Nothing) = Fiber[]
 implementationfibers(implementation::Implementation) = Fiber[implementation.fibers...]
-function redirectimplementation!(runtime,previous,following)
+Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(previous::Component),@nospecialize(following::Component))
     delete!(runtime.aliases,following.callback)
     if previous.callback !== following.callback
         delete!(runtime.implementations,previous.callback)
@@ -628,8 +628,8 @@ function replacefiber!(context,fiber,target,requirements)
     _checkbindings!(fiber,keys(fiber.inject))
     replaceepoch!(fiber;context)
 end
-function replace!(context::Context,old,new)
-    previous,following = _component(context,old),componentvalue(new)
+Base.@nospecializeinfer function replace!(context::Context,@nospecialize(old),@nospecialize(new))
+    previous,following = _component(context,old)::Component,componentvalue(new)::Component
     fibers = implementationfibers(get(context.runtime.implementations,previous.callback,nothing))
     redirectimplementation!(context.runtime,previous,following)
     if !isempty(fibers)

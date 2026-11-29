@@ -34,6 +34,8 @@ function argumentnames(value)
         Set((string(value),))
     elseif value isa Expr && value.head in (:(::), :kw, :(...))
         argumentnames(first(value.args))
+    elseif value isa Expr && value.head === :macrocall && expressionname(first(value.args)) in ("@nospecialize", "Base.@nospecialize")
+        union(Set{String}(), argumentnames.(value.args[3:end])...)
     elseif value isa Expr && value.head in (:tuple, :parameters)
         union(Set{String}(), argumentnames.(value.args)...)
     else

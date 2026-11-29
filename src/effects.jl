@@ -19,7 +19,7 @@ EffectHandle(owner::Context,label) = EffectHandle(owner,string(label),Any[],Any[
 const DeferredResult = Union{Task,Fiber,EffectHandle}
 isawaitable(value) = value isa DeferredResult
 "Settle deferred Cordis results; ordinary values, including Channels, remain data."
-resolvecompletion(value) = value
+resolvecompletion(@nospecialize(value)) = value
 resolvecompletion(value::Task) = fetch(value)
 resolvecompletion(value::Union{Fiber,EffectHandle}) = wait(value)
 const _awaitresult = resolvecompletion

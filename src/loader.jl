@@ -161,6 +161,10 @@ function Loader(ctx::Context=Context(); importer=_juliaimport, basepath=pwd(), c
     loader
 end
 _modulecomponent(value) = value
+function _modulecomponent(@nospecialize(result), modulevalue::Module)
+    _modulecomponent(result isa Module ? result :
+        isdefined(modulevalue, :component) || isdefined(modulevalue, :apply) || isdefined(modulevalue, :default) ? modulevalue : result)
+end
 function _modulecomponent(value::Module)
     candidates = (:default, :component, :apply)
     name = findfirst(symbol -> isdefined(value, symbol), candidates)
@@ -217,10 +221,7 @@ function _juliaimport(loader::Loader, name::AbstractString)
     Core.eval(modulevalue, :(include(path::AbstractString) = Cordis._include_generation(@__MODULE__, path, $loader, $path)))
     empty!(get!(Set{String}, loader.graph.edges, path))
     result = Base.include(modulevalue, path)
-    component = Base.invokelatest() do
-        _modulecomponent(result isa Module ? result :
-            isdefined(modulevalue, :component) || isdefined(modulevalue, :apply) || isdefined(modulevalue, :default) ? modulevalue : result)
-    end
+    component = Base.invokelatest(_modulecomponent, result, modulevalue)
     component isa Component || component isa Function || invokecallback(() -> applicable(component,loader.ctx,nothing)) || throw(ArgumentError("invalid component at $path"))
     loader.graph.generations[path] = modulevalue
     loader.graph.components[path] = component

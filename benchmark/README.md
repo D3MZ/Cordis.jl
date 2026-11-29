@@ -16,6 +16,8 @@ A row's ratio is Cordis median / Julia median. A ratio above one means the obser
 
 The initial CI lane uses one Julia execution thread and one Node primary event loop. Julia has no separate interactive pool in this lane. Host work that requires subprocesses, filesystem notifications, or module-resolution workers remains part of the feature operation. The two runtimes run sequentially on the same runner. Reference build, runner startup, and initial warmup precede timing; subprocess startup and runtime code generation remain inside workloads that perform them. Lifecycle allocations are included. Stable prebound kernels can be added as separate named measurements without replacing the lifecycle baseline.
 
+The file-backed HMR fixtures evaluate fresh source on every invocation. Their default generated Julia component also returns a fresh no-op cleanup closure, while the generated JavaScript component returns no cleanup. Both retain service withdrawal and match the recorded observations, but the Julia fixture includes that additional inverse's compilation, ownership, and invocation. These rows compare the complete recorded fixtures. The before/after Julia lane holds this cleanup work constant; its improvement does not rely on removing the inverse or reusing an old module generation.
+
 ## Reproduce
 
 Run the commands in the repository README. The committed Julia environment and npm lockfile pin benchmark dependencies. prepare-reference.mjs checks out the exact reference commit, installs its immutable Yarn lock, and builds its workspaces. reference.mjs compiles an upstream helper directly when the release build emitted only its declaration; those helper imports remain actual pinned source.
@@ -37,6 +39,8 @@ prepare-comparisons.mjs checks out the pre-refactor Julia baseline and actual Co
 | CORDIS_ARCHITECTURE_RESULTS | Source audit output/input | benchmark/results/architecture.json |
 
 BenchmarkTools and Tinybench stop according to their own sampling rules, so the actual sample counts are reported. Tinybench's minimum-iteration rule can exceed its time budget for slow resource operations. p99 refers to individual workload samples with one evaluation each; it is not an application request-latency SLO.
+
+Registrations can also set a feature-specific budget. A11/A12 and P08/P09/P11 currently request one timed Julia evaluation each; their reported medians are individual process-workload observations. The raw counts distinguish these rows from repeatedly sampled kernels. Local startup investigations measure additional child-process repetitions separately and preserve the published feature workloads.
 
 CI requests 1,000 samples for the Julia lanes and 30 iterations for the upstream Node lane, each with a 0.15-second timing budget. BenchmarkTools can stop at that budget; a higher sample ceiling gives short kernels enough observations without multiplying slow subprocess workloads. Tinybench's iteration minimum remains lower because it must complete those iterations even when the time budget has elapsed. The before/after Julia comparison uses identical settings.
 

@@ -10,8 +10,9 @@ struct JournalRecord
     position::Int
     changes::Dict{String,Any}
 end
-JournalRecord(kind::Symbol; created=false, parent=missing, position=typemax(Int), changes=Dict()) =
-    JournalRecord(kind, created, parent, position, Dict{String,Any}(string(key) => value for (key, value) in pairs(changes)))
+JournalRecord(kind::Symbol; created=false, parent=missing, position=typemax(Int), changes=()) =
+    JournalRecord(kind, created, parent, position,
+        mapfoldl(pair -> string(first(pair)) => last(pair), push!, pairs(changes); init=Dict{String,Any}()))
 mutable struct EntryJournal
     order::Vector{String}
     records::Dict{String,JournalRecord}
@@ -27,9 +28,9 @@ function journalcomposition(older, newer)
         older.created ? nothing : newer
     else
         placed = !ismissing(newer.parent)
-        JournalRecord(:upsert; created=older.kind !== :remove && older.created,
-            parent=placed ? newer.parent : older.parent, position=placed ? newer.position : older.position,
-            changes=merge(older.changes, newer.changes))
+        JournalRecord(:upsert, older.kind !== :remove && older.created,
+            placed ? newer.parent : older.parent, placed ? newer.position : older.position,
+            merge(older.changes, newer.changes))
     end
 end
 function Base.push!(journal::EntryJournal, change::Pair)
@@ -47,6 +48,14 @@ end
 reducejournal(records) = foldl(push!, records; init=EntryJournal())
 
 configurationchildren(options) = get(options, "group", false) && get(options, "config", nothing) isa AbstractVector ? options["config"] : ()
+function configurationindex(data, result=Dict{String,Any}())
+    for options in data
+        id = get(options, "id", nothing)
+        isnothing(id) || (result[String(id)] = options)
+        configurationindex(configurationchildren(options), result)
+    end
+    result
+end
 function _flatentries(data, parent=nothing, result=Dict{String,Any}())
     for (position, options) in enumerate(data)
         id = get(options, "id", nothing)
@@ -139,15 +148,15 @@ mutable struct OverlayState
     counter::Base.RefValue{Int}
 end
 function mountoverlay!(state, list, owner)
-    flattened = _flatentries(list)
-    ids = keys(flattened)
+    index = configurationindex(list)
+    ids = keys(index)
     filter!(pair -> first(first(pair)) ∉ ids, state.keyowners)
-    for (id, found) in flattened
-        state.index[id], state.owners[id] = found.options, owner
+    for (id, options) in index
+        state.index[id], state.owners[id] = options, owner
     end
 end
 function unmountoverlay!(state, list)
-    ids = keys(_flatentries(list))
+    ids = keys(configurationindex(list))
     foreach(id -> (delete!(state.index, id); delete!(state.owners, id)), ids)
     filter!(pair -> first(first(pair)) ∉ ids, state.keyowners)
 end
@@ -189,9 +198,9 @@ end
 "Apply ordered overlays to a fresh value and retain entry and field provenance."
 function applyoverlay(data, patches=Any[])
     result, normalized = deepcopy(data), deepcopy(Any[patches...])
-    state = OverlayState(result, normalized, Dict{String,Any}(), Dict{Tuple{String,String},Any}(),
-        Dict{String,Any}(), String[], Set(keys(_flatentries(result))), Ref(0))
-    mountoverlay!(state, result, _fileowner)
+    index = configurationindex(result)
+    state = OverlayState(result, normalized, Dict{String,Any}(id => _fileowner for id in keys(index)),
+        Dict{Tuple{String,String},Any}(), index, String[], Set(keys(index)), Ref(0))
     for (position, patch) in enumerate(normalized)
         target = get(state.index, get(patch, "id", nothing), nothing)
         applypatch!(state, patch, target, position, Val(patchaction(patch, target)))
@@ -276,7 +285,7 @@ function routejournal(data, patches, journal)
 end
 
 Base.get(journal::EntryJournal, id, default) = get(journal.records, string(id), default)
-entryids(data) = Set(keys(_flatentries(data)))
+entryids(data) = Set(keys(configurationindex(data)))
 "Resolve entry or field provenance in an overlay value."
 provenance(overlay, id, path=()) = isempty(path) ? _entryowner(overlay, id) : _keyowner(overlay, id, first(path))
 
