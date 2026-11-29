@@ -1,21 +1,36 @@
 module Cordis
 
-using Dates, Logging, UUIDs
+export Component, reconcile, serve
 
-include("text.jl")
-include("core.jl")
-include("effects.jl")
-include("events.jl")
-include("logging.jl")
-include("timers.jl")
-include("environment.jl")
-include("filesystem.jl")
-include("project.jl")
-include("loader_journal.jl")
-include("loader.jl")
-include("cli.jl")
-include("packages.jl")
-include("network.jl")
-include("precompile.jl")
+Component(id, service; dependencies=(), load=(), unload=()) =
+    (; id, service, dependencies, load, unload)
+
+function reconcile(active, requested)
+    desired = foldl(requested; init=()) do available, _
+        identities = map(component -> component.id, available)
+        (available..., filter(component -> (component.id ∉ identities) & all(dependency -> dependency.id ∈ identities, component.dependencies), requested)...)
+    end
+
+    previous = map(component -> component.id, active)
+    following = map(component -> component.id, desired)
+
+    removed = filter(component -> component.id ∉ following, reverse(active))
+    added = filter(component -> component.id ∉ previous, desired)
+
+    (; active=desired, operations=Iterators.flatten((map(component -> component.unload, removed)..., map(component -> component.load, added)...)))
+end
+
+function serve(updates, publish=identity)
+    foldl(updates; init=()) do active, (paths, configuration)
+        foreach(include, paths)
+
+        Base.invokelatest() do
+            plan = reconcile(active, configuration())
+            foreach(operation -> operation(), plan.operations)
+            publish(plan.active)
+            plan.active
+        end
+    end
+end
 
 end
