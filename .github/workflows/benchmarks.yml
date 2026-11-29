@@ -31,7 +31,7 @@ jobs:
       OPENBLAS_NUM_THREADS: '1'
       NODE_USE_ENV_PROXY: '0'
       CORDIS_BENCH_SECONDS: '0.15'
-      CORDIS_BENCH_SAMPLES: '30'
+      CORDIS_BENCH_SAMPLES: '1000'
       CORDIS_VALIDATE_ONLY: 'false'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -53,6 +53,17 @@ jobs:
           julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
       - name: Build pinned Cordis reference
         run: node benchmark/prepare-reference.mjs 2>&1 | tee benchmark/results/reference.log
+      - name: Prepare pinned Julia comparisons
+        run: |
+          node benchmark/prepare-comparisons.mjs 2>&1 | tee benchmark/results/comparison-reference.log
+          julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
+      - name: Measure pinned Julia baseline
+        id: before
+        if: always()
+        continue-on-error: true
+        env:
+          CORDIS_JULIA_RESULTS: ${{ github.workspace }}/benchmark/results/before.json
+        run: julia --project=benchmark/.reference/baseline/benchmark --startup-file=no --threads=1,0 benchmark/.reference/baseline/benchmark/run.jl 2>&1 | tee benchmark/results/before.log
       - name: Measure Julia features
         id: julia
         if: always()
@@ -62,11 +73,27 @@ jobs:
         id: cordis
         if: always()
         continue-on-error: true
+        env:
+          CORDIS_BENCH_SAMPLES: '30'
         run: node --expose-internals --unhandled-rejections=strict benchmark/node/run.mjs 2>&1 | tee benchmark/results/node.log
       - name: Measure optional native kernels
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/kernels.jl 2>&1 | tee benchmark/results/kernels.log
+      - name: Measure actual Components implementations
+        if: always()
+        continue-on-error: true
+        env:
+          CORDIS_BENCH_SAMPLES: '1000'
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/components.jl 2>&1 | tee benchmark/results/components.log
+      - name: Measure feature ownership
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/isolation.jl 2>&1 | tee benchmark/results/isolation.log
+      - name: Inspect feature boundaries
+        if: always()
+        continue-on-error: true
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/architecture.jl 2>&1 | tee benchmark/results/architecture.log
       - name: Compare observations and publishable measurements
         id: report
         if: always()

@@ -2,7 +2,7 @@
 
 Native Julia components, scoped services, effects, and lifecycle composition, following [Cordis 4.0.0-rc.14](https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c).
 
-The [feature specification](docs/design.md) maps 180 contracts across the upstream core and host packages. Each has a Julia workload and a workload against the pinned Cordis source. [CI](.github/workflows/benchmarks.yml) checks their observations, measures them with BenchmarkTools.jl and Tinybench, and publishes the comparison below.
+The [feature specification](docs/design.md) maps 180 contracts across the upstream core and host packages. Each has a Julia workload and a workload against the pinned Cordis source. [CI](.github/workflows/benchmarks.yml) checks their observations, measures them with BenchmarkTools.jl and Tinybench, and publishes the comparison below. The [architecture document](docs/architecture.md) records feature ownership, axiomatic design, mathematical operations, and the generated DSM.
 
 ## Install
 
@@ -90,21 +90,32 @@ Julia module loading, package environments, executable configuration, process co
 
 ## Benchmarks
 
-There is no permanent test suite or Test dependency. Every feature workload has an expected observation. The report checks each runtime against that observation and compares the two serialized results before displaying a performance ratio. Missing registrations, errors, and mismatches fail CI and remain visible in the report.
+There is no permanent test suite or direct Test dependency. Every feature workload has an expected observation. The report checks each runtime against that observation and compares the two serialized results before displaying a performance ratio. Missing registrations, errors, and mismatches fail CI and remain visible in the report.
 
 ```bash
-node benchmark/prepare-reference.mjs
 npm ci --prefix benchmark/node
+node benchmark/prepare-reference.mjs
+node benchmark/prepare-comparisons.mjs
 julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'
+julia --project=benchmark/.reference/baseline/benchmark -e 'using Pkg; Pkg.instantiate()'
 
-JULIA_NUM_THREADS=1,0 julia --project=benchmark benchmark/run.jl
-NODE_USE_ENV_PROXY=0 node --expose-internals benchmark/node/run.mjs
+export JULIA_NUM_THREADS=1,0 OPENBLAS_NUM_THREADS=1 NODE_USE_ENV_PROXY=0
+export CORDIS_BENCH_SECONDS=0.15 CORDIS_BENCH_SAMPLES=1000 CORDIS_VALIDATE_ONLY=false
+CORDIS_JULIA_RESULTS="$PWD/benchmark/results/before.json" julia --project=benchmark/.reference/baseline/benchmark --startup-file=no benchmark/.reference/baseline/benchmark/run.jl
+julia --project=benchmark --startup-file=no benchmark/run.jl
+CORDIS_BENCH_SAMPLES=30 node --expose-internals --unhandled-rejections=strict benchmark/node/run.mjs
+julia --project=benchmark --startup-file=no benchmark/kernels.jl
+CORDIS_BENCH_SAMPLES=1000 julia --project=benchmark --startup-file=no benchmark/components.jl
+julia --project=benchmark --startup-file=no benchmark/isolation.jl
+julia --project=benchmark --startup-file=no benchmark/architecture.jl
 node benchmark/report.mjs
 ```
 
 Set CORDIS_FEATURES to a comma-separated list of IDs to select workloads. CORDIS_VALIDATE_ONLY=true runs observations without collecting timings. CORDIS_BENCH_SECONDS and CORDIS_BENCH_SAMPLES control the sampling budget. The [benchmark guide](benchmark/README.md) defines the measured work, allocation reporting, and reproducibility controls.
 
-CI runs the two runtimes sequentially on the same runner. Each Julia sample evaluates one complete operation. Runner startup, initial warmup, and observation comparison precede timing; subprocess startup and runtime code generation remain part of workloads that perform them. GC remains enabled. Julia allocation counts describe the measured Julia workload. Node allocation counts are unavailable and are never replaced with heap deltas. These feature workloads exercise representative behavioral contracts; their coverage is inspectable in the scenario files.
+CI runs the pinned Julia baseline, current Julia, upstream Cordis, actual Components.jl comparisons, and ownership workloads sequentially on the same runner. Each Julia sample evaluates one complete operation. Runner startup, initial warmup, and observation comparison precede timing; subprocess startup and runtime code generation remain part of workloads that perform them. GC remains enabled. Julia allocation counts describe the measured Julia process. Node allocation counts are unavailable and are never replaced with heap deltas. These feature workloads exercise representative behavioral contracts; their coverage is inspectable in the scenario files.
+
+The Components.jl comparison measures ordinary and scoped lookup, complete lifecycle, and two-way replacement on chains of 1, 8, and 32 components. The requested target is Cordis.jl / Components.jl ≤ 1.20; measured misses remain visible. Additional ownership workloads observe independent feature replacement, diagnostic failure isolation, and caller project preservation. CI automatically publishes the report and DSM below for the source revision it measured.
 
 ## Benchmark results
 

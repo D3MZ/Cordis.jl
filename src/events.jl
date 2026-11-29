@@ -1,4 +1,5 @@
 export on, once, emit, parallel, serial, bail, waterfall, dispatch, isbailed, EventFailures, DisposableList, register!
+public eventdefaults!, haslisteners, localwaterfall
 
 mutable struct EventHook
     context::Context
@@ -6,61 +7,103 @@ mutable struct EventHook
     global_listener::Bool
     removed::Bool
 end
-function _initevents!(context::Context)
-    context.runtime.hooks["internal/config"] = Any[EventHook(context,(fiber,next)->fiber.component === nothing ? next() : fiber.component.configure(next()),false,false)]
-    context.runtime.hooks["internal/update"] = Any[EventHook(context,(fiber,config,next)->_waterfall(fiber.hooks,(config,),next;thisarg=fiber),true,false)]
+struct EventState
+    hooks::Dict{Any,Vector{EventHook}}
+    owners::IdDict{Any,Dict{Any,Vector{EventHook}}}
+end
+EventState() = EventState(Dict{Any,Vector{EventHook}}(),IdDict{Any,Dict{Any,Vector{EventHook}}}())
+const _EMPTY_HOOKS = EventHook[]
+eventstate(context) = attachment!(EventState,context,EventState)::EventState
+haslisteners(context,name) = !isempty(get(eventstate(context).hooks,name,_EMPTY_HOOKS))
+function eventdefaults!(context,declarations)
+    state = eventstate(context)
+    for declaration in declarations
+        hook = EventHook(context,declaration.callback,declaration.global_listener,false)
+        inserthook!(RuntimeHooks(state,declaration.name),hook,false)
+    end
     nothing
 end
+
 struct EventFailures <: Exception
     event::Any
     errors::Vector{Any}
 end
 Base.showerror(io::IO,error::EventFailures) = print(io,"one or more listeners of event ",repr(error.event)," failed: ",join(sprint.(showerror,error.errors),"; "))
 isbailed(value) = value !== nothing && value !== false
+islive(hook) = !hook.removed
 
+# Selection is separate from invocation. Published hook vectors are snapshots;
+# each snapshot still observes removal tokens when its next listener is reached.
+eventpredicate(thisarg,filter) = filter
+eventpredicate(thisarg::Context,::Nothing) = metadata(thisarg,:filter,nothing)
+selecthooks(hooks,::Nothing) = hooks
+selecthooks(hooks,predicate) = [hook for hook in hooks if hook.global_listener || predicate(hook.context)]
 function _eventhooks(context::Context,name;thisarg=nothing,filter=nothing)
-    predicate = filter === nothing && thisarg isa Context ? metadata(thisarg,:filter,nothing) : filter
-    hooks = get(context.runtime.hooks,name,_EMPTY_HOOKS)
-    predicate === nothing ? hooks : [hook for hook in hooks if hook.global_listener || predicate(hook.context)]
+    selecthooks(get(eventstate(context).hooks,name,_EMPTY_HOOKS),eventpredicate(thisarg,filter))
 end
-function _invokehook(hook::EventHook,args...;thisarg=nothing)
-    _entry(_invokehook_atworld,hook,args...;thisarg)
-end
+invokecontextual(callback,::Nothing,values) = callback(values...)
+invokecontextual(callback,thisarg,values) = applicable(callback,thisarg,values...) ? callback(thisarg,values...) : callback(values...)
 function _invokehook_atworld(hook::EventHook,args...;thisarg=nothing)
-    values = map(value->scoped(value,hook.context),args)
-    thisarg !== nothing && applicable(hook.callback,thisarg,values...) ? hook.callback(thisarg,values...) : hook.callback(values...)
+    values = map(value -> scoped(value,hook.context),args)
+    invokecontextual(hook.callback,thisarg,values)
 end
+_invokehook(hook::EventHook,args...;thisarg=nothing) = invokecallback(_invokehook_atworld,hook,args...;thisarg)
+ispublicevent(name) = true
+ispublicevent(name::AbstractString) = !startswith(name,"internal/")
 function _dispatchnotice(context,mode,name,args,thisarg)
-    name isa AbstractString && startswith(name,"internal/") && return
-    isempty(get(context.runtime.hooks,"internal/dispatch",_EMPTY_HOOKS)) && return
-    emit(context,"internal/dispatch",mode,name,args,thisarg)
-end
-function _emitinternal(context::Context,name,args...)
-    isempty(get(context.runtime.hooks,name,_EMPTY_HOOKS)) || emit(context,name,args...)
+    if ispublicevent(name) && haslisteners(context,"internal/dispatch")
+        emit(context,"internal/dispatch",mode,name,args,thisarg)
+    end
     nothing
 end
 
+struct FiberHooks{N}
+    state::EventState
+    owner::Any
+    name::N
+end
+struct RuntimeHooks{N}
+    state::EventState
+    name::N
+end
+listenerstore(context,name,global_listener) = name == "internal/update" && !global_listener ? FiberHooks(eventstate(context),contextfiber(context),name) : RuntimeHooks(eventstate(context),name)
+ownerhooks(::Nothing,name) = _EMPTY_HOOKS
+ownerhooks(hooks::AbstractDict,name) = get(hooks,name,_EMPTY_HOOKS)
+registeredhooks(store::FiberHooks) = ownerhooks(get(store.state.owners,store.owner,nothing),store.name)
+registeredhooks(store::RuntimeHooks) = get(store.state.hooks,store.name,_EMPTY_HOOKS)
+function publishhooks!(store::FiberHooks,hooks)
+    owned = get!(() -> Dict{Any,Vector{EventHook}}(),store.state.owners,store.owner)
+    isempty(hooks) ? delete!(owned,store.name) : (owned[store.name] = hooks)
+    isempty(owned) && delete!(store.state.owners,store.owner)
+    hooks
+end
+publishhooks!(store::RuntimeHooks,hooks) = (store.state.hooks[store.name] = hooks)
+insertordered!(values,value,prepend) = prepend ? pushfirst!(values,value) : push!(values,value)
+function inserthook!(store,hook,prepend)
+    publishhooks!(store,insertordered!(copy(registeredhooks(store)),hook,prepend))
+    nothing
+end
+function removehook!(store,hook)
+    hook.removed = true
+    publishhooks!(store,filter(item -> item !== hook,registeredhooks(store)))
+    nothing
+end
+function ownlistener(context,name,callback,prepend,global_listener)
+    store = listenerstore(context,name,global_listener)
+    hook = EventHook(context,callback,global_listener,false)
+    effect(context;label="on($(repr(name)))") do
+        inserthook!(store,hook,prepend)
+        () -> removehook!(store,hook)
+    end
+end
 function on(context::Context,name,callback;prepend=false,global_listener=false,var"global"=global_listener)
     assertactive(context)
     options = NamedTuple{(:prepend,:global,:global_listener)}((prepend,var"global",var"global"))
     override = bail(context,"internal/listener",name,callback,options;thisarg=context)
-    override === nothing || override === false || return override
-    local_update = name == "internal/update" && !var"global"
-    currenthooks = () -> local_update ? context.fiber.hooks : get(context.runtime.hooks,name,_EMPTY_HOOKS)
-    publish = hooks -> begin
-        local_update ? (context.fiber.hooks = hooks) : (context.runtime.hooks[name] = hooks)
-        nothing
-    end
-    hook = EventHook(context,callback,var"global",false)
-    effect(context;label="on($(repr(name)))") do
-        hooks = copy(currenthooks())
-        prepend ? pushfirst!(hooks,hook) : push!(hooks,hook)
-        publish(hooks)
-        () -> begin
-            hook.removed = true
-            publish(filter(item->item !== hook,currenthooks()))
-            nothing
-        end
+    if isbailed(override)
+        override
+    else
+        ownlistener(context,name,callback,prepend,var"global")
     end
 end
 on(callback,context::Context,name;kwargs...) = on(context,name,callback;kwargs...)
@@ -73,101 +116,115 @@ function once(context::Context,name,callback;kwargs...)
 end
 once(callback,context::Context,name;kwargs...) = once(context,name,callback;kwargs...)
 
+eventresults(hooks,args,thisarg) = (_invokehook(hook,args...;thisarg) for hook in Iterators.filter(islive,hooks))
+firstevent(::Nothing) = nothing
+firstevent(item::Tuple) = first(item)
+firstbailed(values) = firstevent(iterate(Iterators.filter(isbailed,values)))
 function emit(context::Context,name,args...;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,:emit,name,args,thisarg)
     for hook in _eventhooks(context,name;thisarg,filter)
-        hook.removed || _invokehook(hook,args...;thisarg)
+        islive(hook) && _invokehook(hook,args...;thisarg)
     end
     nothing
 end
 function bail(context::Context,name,args...;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,:bail,name,args,thisarg)
-    for hook in _eventhooks(context,name;thisarg,filter)
-        hook.removed && continue
-        result = _invokehook(hook,args...;thisarg)
-        isbailed(result) && return result
+    firstbailed(eventresults(_eventhooks(context,name;thisarg,filter),args,thisarg))
+end
+
+# Parallel starts every independent listener before settling any deferred result.
+# Failures retain listener indices, so asynchronous completion cannot reorder them.
+rememberpending!(pending,index,result) = nothing
+rememberpending!(pending,index,result::DeferredResult) = push!(pending,index => result)
+listenerfailure(error) = error
+listenerfailure(error::TaskFailedException) = error.task.exception
+function startlistener!(pending,errors,index,hook,args,thisarg)
+    try
+        rememberpending!(pending,index,_invokehook(hook,args...;thisarg))
+    catch error
+        push!(errors,index => error)
     end
+    nothing
+end
+function settlelistener!(errors,index,result)
+    try
+        resolvecompletion(result)
+    catch error
+        push!(errors,index => listenerfailure(error))
+    end
+    nothing
+end
+function finishparallel!(name,pending,errors)
+    foreach(pair -> settlelistener!(errors,first(pair),last(pair)),pending)
+    isempty(errors) || throw(EventFailures(name,Any[last(pair) for pair in sort!(errors;by=first)]))
     nothing
 end
 function parallel(context::Context,name,args...;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,:parallel,name,args,thisarg)
-    pending = Pair{Int,Any}[]
-    errors = Pair{Int,Any}[]
-    for (index,hook) in enumerate(_eventhooks(context,name;thisarg,filter))
-        hook.removed && continue
-        try
-            result = _invokehook(hook,args...;thisarg)
-            result isa Union{Task,Fiber,EffectHandle} && push!(pending,index=>result)
-        catch error
-            push!(errors,index=>error)
-        end
-    end
-    finish = () -> begin
-        for (index,result) in pending
-            try
-                _awaitresult(result)
-            catch error
-                push!(errors,index=>(error isa TaskFailedException ? error.task.exception : error))
-            end
-        end
-        isempty(errors) || throw(EventFailures(name,Any[last(pair) for pair in sort!(errors;by=first)]))
-        nothing
-    end
+    pending,errors = Pair{Int,Any}[],Pair{Int,Any}[]
+    listeners = Iterators.filter(pair -> islive(last(pair)),enumerate(_eventhooks(context,name;thisarg,filter)))
+    foreach(pair -> startlistener!(pending,errors,first(pair),last(pair),args,thisarg),listeners)
+    finish = () -> finishparallel!(name,pending,errors)
     isempty(pending) ? finish() : runtask(finish)
 end
+
+# Serial is the first nonempty result of an ordered effect fold. One task resumes
+# the fold after its first deferred listener; synchronous prefixes stay synchronous.
+function awaitserial(result,remaining)
+    answer = resolvecompletion(result)
+    isbailed(answer) ? answer : firstbailed((resolvecompletion(value) for value in remaining))
+end
+serialcontinuation(result,remaining) = result
+serialcontinuation(result::DeferredResult,remaining) = runtask(() -> awaitserial(result,remaining))
+serialprefix(::Nothing,results) = nothing
+serialprefix(item::Tuple,results) = serialcontinuation(first(item),Iterators.rest(results,last(item)))
 function serial(context::Context,name,args...;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,:serial,name,args,thisarg)
-    hooks = _eventhooks(context,name;thisarg,filter)
-    function advance(index)
-        while index <= length(hooks)
-            hook = hooks[index]
-            index += 1
-            hook.removed && continue
-            result = _invokehook(hook,args...;thisarg)
-            if result isa Union{Task,Fiber,EffectHandle}
-                return runtask() do
-                    answer = _awaitresult(result)
-                    isbailed(answer) ? answer : _awaitresult(advance(index))
-                end
-            end
-            isbailed(result) && return result
-        end
-        nothing
-    end
-    advance(1)
+    results = Iterators.filter(isbailed,eventresults(_eventhooks(context,name;thisarg,filter),args,thisarg))
+    serialprefix(iterate(results),results)
 end
-function _waterfall(hooks,args,terminal;thisarg=nothing)
-    function advance(index)
-        while index <= length(hooks) && hooks[index].removed
-            index += 1
-        end
-        index > length(hooks) && return terminal()
-        hook = hooks[index]
-        called = Ref(false)
-        next = () -> begin
-            called[] && throw(ArgumentError("next() called multiple times"))
-            called[] = true
-            advance(index+1)
-        end
-        _invokehook(hook,args...,next;thisarg)
-    end
-    advance(1)
+
+struct EventChain{H,A,T,S}
+    hooks::H
+    arguments::A
+    terminal::T
+    thisarg::S
 end
+mutable struct EventContinuation{C}
+    chain::C
+    index::Int
+    called::Bool
+end
+function (next::EventContinuation)()
+    !next.called || throw(ArgumentError("next() called multiple times"))
+    next.called = true
+    advanceevent(next.chain,next.index)
+end
+eventlink(::Nothing,chain) = chain.terminal()
+function eventlink(index::Integer,chain)
+    next = EventContinuation(chain,index+1,false)
+    _invokehook(chain.hooks[index],chain.arguments...,next;thisarg=chain.thisarg)
+end
+advanceevent(chain,index) = eventlink(findnext(islive,chain.hooks,index),chain)
+_waterfall(hooks,args,terminal;thisarg=nothing) = advanceevent(EventChain(hooks,args,terminal,thisarg),1)
+waterfallarguments(terminal,args) = (args,terminal)
+waterfallarguments(::Nothing,::Tuple{}) = throw(ArgumentError("waterfall requires a terminal continuation"))
+waterfallarguments(::Nothing,args::Tuple) = (Base.front(args),last(args))
 function waterfall(context::Context,name,args...;terminal=nothing,thisarg=nothing,filter=nothing)
-    if terminal === nothing
-        isempty(args) && throw(ArgumentError("waterfall requires a terminal continuation"))
-        terminal = last(args)
-        args = Base.front(args)
-    end
-    _dispatchnotice(context,:waterfall,name,args,thisarg)
-    _waterfall(_eventhooks(context,name;thisarg,filter),args,terminal;thisarg)
+    arguments,last = waterfallarguments(terminal,args)
+    _dispatchnotice(context,:waterfall,name,arguments,thisarg)
+    _waterfall(_eventhooks(context,name;thisarg,filter),arguments,last;thisarg)
 end
-function _updatehooks(fiber::Fiber,config,terminal)
-    waterfall(fiber.ctx,"internal/update",config;terminal,thisarg=fiber)
+function localwaterfall(context,owner,name,args...;terminal,thisarg=nothing)
+    hooks = registeredhooks(FiberHooks(eventstate(context),owner,name))
+    _waterfall(hooks,args,terminal;thisarg)
 end
+retireddispatch(::Val,args) = nothing
+retireddispatch(::Val{:waterfall},args) = last(args)()
+dispatchhook(hook,mode,args,thisarg) = hook.removed ? retireddispatch(Val(mode),args) : _invokehook(hook,args...;thisarg)
 function dispatch(context::Context,mode,name;thisarg=nothing,filter=nothing)
     _dispatchnotice(context,mode,name,(),thisarg)
-    [((args...)->hook.removed ? (mode === :waterfall ? last(args)() : nothing) : _invokehook(hook,args...;thisarg)) for hook in _eventhooks(context,name;thisarg,filter)]
+    [(args...) -> dispatchhook(hook,mode,args,thisarg) for hook in _eventhooks(context,name;thisarg,filter)]
 end
 
 "Ordered identity-based registrations with idempotent removal tokens."
@@ -179,25 +236,17 @@ DisposableList{T}() where T = DisposableList{T}(Pair{UInt64,T}[],0)
 DisposableList() = DisposableList{Any}()
 Base.length(list::DisposableList) = length(list.values)
 Base.iterate(list::DisposableList,state=1) = state > length(list.values) ? nothing : (last(list.values[state]),state+1)
+removeregistration!(list::DisposableList,::Nothing) = false
+removeregistration!(list::DisposableList,index::Integer) = (deleteat!(list.values,index); true)
 function register!(list::DisposableList,value;prepend=false)
     list.nextid += 1
     id = list.nextid
-    prepend ? pushfirst!(list.values,id=>value) : push!(list.values,id=>value)
-    () -> begin
-        index = findfirst(pair->first(pair)==id,list.values)
-        index === nothing && return false
-        deleteat!(list.values,index)
-        true
-    end
+    insertordered!(list.values,id => value,prepend)
+    () -> removeregistration!(list,findfirst(pair -> first(pair)==id,list.values))
 end
 Base.push!(list::DisposableList,value) = register!(list,value)
 Base.pushfirst!(list::DisposableList,value) = register!(list,value;prepend=true)
-function Base.delete!(list::DisposableList,value)
-    index = findlast(pair->last(pair) === value,list.values)
-    index === nothing && return false
-    deleteat!(list.values,index)
-    true
-end
+Base.delete!(list::DisposableList,value) = removeregistration!(list,findlast(pair -> last(pair) === value,list.values))
 function Base.empty!(list::DisposableList)
     previous = collect(list)
     empty!(list.values)

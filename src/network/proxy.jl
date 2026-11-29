@@ -6,104 +6,132 @@ function _blockedheaders(incoming,reserved)
     union(reserved,Set(lowercase(strip(field)) for field in split(get(incoming,"connection",""),',')))
 end
 function _headermapping(mapping,isolateOrigin)
-    mapping = _headers(mapping)
-    for (target,source) in mapping
-        (target in _reservedrequest || source in _reservedrequest) && throw(ArgumentError("reserved proxy header in $target => $source"))
-        isolateOrigin && source=="cookie" && throw(ArgumentError("isolateOrigin filters the incoming Cookie header"))
-        occursin(r"^[!#$%&'*+.^_\x60|~\w-]+$",target) && occursin(r"^[!#$%&'*+.^_\x60|~\w-]+$",source) || throw(ArgumentError("invalid header name"))
-    end
+    mapping = httpheaders(mapping)
+    names = Set(keys(mapping)) ∪ Set(values(mapping))
+    isdisjoint(names,_reservedrequest) || throw(ArgumentError("reserved proxy header in mapping"))
+    !isolateOrigin || "cookie" ∉ values(mapping) || throw(ArgumentError("isolateOrigin filters the incoming Cookie header"))
+    all(name->occursin(r"^[!#$%&'*+.^_\x60|~\w-]+$",name),names) || throw(ArgumentError("invalid header name"))
     mapping
 end
+
+"Owned header policy; mapping and rename sets are constructed once and only read during requests."
+struct ProxyHeaderPlan
+    mapping::Dict{String,String}
+    renamed::Set{String}
+    isolateorigin::Bool
+end
+function ProxyHeaderPlan(mapping,isolateorigin::Bool)
+    owned = _headermapping(mapping,isolateorigin)
+    ProxyHeaderPlan(owned,Set(keys(owned)) ∪ Set(values(owned)),isolateorigin)
+end
+
 function forwardheaders(incoming,mapping=nothing;isolateOrigin=false,websocket=false)
-    incoming = _headers(incoming)
-    mapping = _headermapping(mapping,isolateOrigin)
+    normalized = httpheaders(incoming)
+    plan = ProxyHeaderPlan(mapping,isolateOrigin)
+    plannedheaders(normalized,plan;websocket)
+end
+forwardheaders(incoming,plan::ProxyHeaderPlan;websocket=false) = plannedheaders(httpheaders(incoming),plan;websocket)
+function plannedheaders(incoming,plan::ProxyHeaderPlan;websocket=false)
     blocked = _blockedheaders(incoming,websocket ? _reservedwebsocket : _reservedrequest)
-    skipped = union(Set(keys(mapping)),Set(values(mapping)),isolateOrigin ? Set(("cookie",)) : Set{String}())
-    output = Dict(key=>value for (key,value) in incoming if !(key in blocked) && !(key in skipped))
-    for (target,source) in mapping
-        (target in blocked || source in blocked || !haskey(incoming,source)) && continue
-        output[target] = incoming[source]
-    end
-    output
+    cookies = plan.isolateorigin ? ("cookie",) : ()
+    retained = (name=>incoming[name] for name in setdiff(keys(incoming),blocked,plan.renamed,cookies))
+    mapped = (target=>incoming[source] for (target,source) in plan.mapping if haskey(incoming,source) && source ∉ blocked && target ∉ blocked)
+    Dict{String,String}(Iterators.flatten((retained,mapped)))
+end
+function isolatedheaders(headers)
+    retained = Dict(name=>headers[name] for name in setdiff(keys(headers),("set-cookie","clear-site-data")))
+    policy = haskey(headers,"content-security-policy") ? headers["content-security-policy"]*", sandbox" : "sandbox"
+    merge(retained,Dict("content-security-policy"=>policy,"x-content-type-options"=>"nosniff"))
 end
 function responseheaders(incoming;isolateOrigin=false)
-    incoming = _headers(incoming)
+    incoming = httpheaders(incoming)
     blocked = _blockedheaders(incoming,_reservedresponse)
-    output = Dict(key=>value for (key,value) in incoming if !(key in blocked))
-    if isolateOrigin
-        delete!(output,"set-cookie")
-        delete!(output,"clear-site-data")
-        output["content-security-policy"] = haskey(output,"content-security-policy") ? output["content-security-policy"]*", sandbox" : "sandbox"
-        output["x-content-type-options"] = "nosniff"
-    end
-    output
+    retained = Dict(name=>incoming[name] for name in setdiff(keys(incoming),blocked))
+    isolateOrigin ? isolatedheaders(retained) : retained
+end
+decodedproxyuri(uri) = normalizedurl(URIs.URI(uri;path=replace(uri.path,r"(?i)%2f|%5c"=>"/"),query=nothing,fragment=nothing))
+function prefixedproxyuri(target,uri)
+    base = normalizedurl(URIs.URI(target))
+    startswith(string(uri),string(base)) && startswith(string(decodedproxyuri(uri)),string(decodedproxyuri(base)))
 end
 function _proxycontainment(target,uri)
-    isempty(target) && return true
-    occursin(r"^[a-z][a-z\d+.-]*:$"i,target) && return lowercase(target)==uri.scheme*":"
-    base = _normalizeduri(URIs.URI(target))
-    startswith(string(uri),string(base)) || return false
-    decoded = value -> _normalizeduri(URIs.URI(value;path=replace(value.path,r"(?i)%2f|%5c"=>"/"),query=nothing,fragment=nothing))
-    startswith(string(decoded(uri)),string(decoded(base)))
+    isempty(target) || (occursin(r"^[a-z][a-z\d+.-]*:$"i,target) ? lowercase(target)==uri.scheme*":" : prefixedproxyuri(target,uri))
+end
+function parsedproxyuri(value)
+    try
+        normalizedurl(URIs.URI(value))
+    catch
+        nothing
+    end
+end
+selectedproxyuri(::Nothing,target,websocket) = nothing
+function selectedproxyuri(uri::URIs.URI,target,websocket)
+    schemes = websocket ? ("http","https","ws","wss") : ("http","https")
+    permitted = uri.scheme ∈ schemes && !isempty(uri.host) && _proxycontainment(target,uri)
+    selected = websocket ? URIs.URI(uri;scheme=replace(uri.scheme,r"^http"=>"ws")) : uri
+    permitted ? selected : nothing
 end
 function proxyurl(target,requesturl;prefix="",websocket=false)
     target = string(target)
     pathquery = chop(string(requesturl);head=length(prefix),tail=0)
-    startswith(pathquery,'/') && (pathquery=chop(pathquery;head=1,tail=0))
-    uri = try
-        _normalizeduri(URIs.URI(target*pathquery))
-    catch
-        return nothing
-    end
-    schemes = websocket ? ("http","https","ws","wss") : ("http","https")
-    uri.scheme in schemes && !isempty(uri.host) && _proxycontainment(target,uri) || return nothing
-    websocket ? URIs.URI(uri;scheme=replace(uri.scheme,r"^http"=>"ws")) : uri
+    suffix = startswith(pathquery,'/') ? chop(pathquery;head=1,tail=0) : pathquery
+    selectedproxyuri(parsedproxyuri(target*suffix),target,websocket)
 end
-send(socket::HTTP.WebSockets.WebSocket,value) = HTTP.WebSockets.send(socket,value)
-receive(socket::HTTP.WebSockets.WebSocket) = HTTP.WebSockets.receive(socket)
-_wsclosed(socket::OwnedWebSocket) = !isopen(socket)
-_wsclosed(socket::HTTP.WebSockets.WebSocket) = HTTP.WebSockets.isclosed(socket)
 function _relaywebsocket(source,destination)
-    while !_wsclosed(source) && !_wsclosed(destination)
+    while !websocketclosed(source) && !websocketclosed(destination)
         send(destination,receive(source))
+    end
+end
+proxyresponse(client,::Nothing,incoming,plan) = HTTPResponse(400)
+function proxyresponse(client,url::URIs.URI,incoming,plan)
+    body = incoming.method ∈ ("POST","PUT","PATCH") ? incoming.body : nothing
+    upstream = request(client,url;method=incoming.method,headers=forwardheaders(incoming.headers,plan),data=body)
+    HTTPResponse(upstream.status,upstream.body;headers=responseheaders(upstream.headers;isolateOrigin=plan.isolateorigin),reason=upstream.reason)
+end
+connectproxywebsocket(client,::Nothing,headers) = nothing
+function connectproxywebsocket(client,url::URIs.URI,headers)
+    try
+        websocket(client,url;headers)
+    catch
+        nothing
+    end
+end
+function joinrelay(task)
+    try
+        wait(task)
+    catch
+        nothing
+    end
+end
+relaypair(::Nothing,accept) = nothing
+function relaypair(upstream,accept)
+    downstream = accept()
+    upstreamtask = runtask() do
+        try
+            _relaywebsocket(upstream,downstream)
+        finally
+            closewebsocket(downstream)
+        end
+    end
+    try
+        _relaywebsocket(downstream,upstream)
+    finally
+        close(upstream)
+        closewebsocket(downstream)
+        joinrelay(upstreamtask)
     end
 end
 function reverseproxy(server::HTTPServer,client::HTTPClient;target,isolateOrigin=false,requestHeaders=nothing)
     occursin(r"^(?:https?:(?://[^/?#]+(?:/[^?#]*)?/)?)?$"i,target) || throw(ArgumentError("target must be an HTTP URL prefix ending in /, a scheme, or empty"))
-    mapping = _headermapping(requestHeaders,isolateOrigin)
-    prefix = string(get(_options(interception(server.ctx,"std:server")),:path,""))
-    http = route(server,"all","{/*path}") do incoming,response,next
-        url = proxyurl(target,incoming.url;prefix)
-        url===nothing && return HTTPResponse(400)
-        upstream = request(client,url;method=incoming.method,headers=forwardheaders(incoming.headers,mapping;isolateOrigin),data=incoming.method in ("POST","PUT","PATCH") ? incoming.body : nothing)
-        HTTPResponse(upstream.status,upstream.body;headers=responseheaders(upstream.headers;isolateOrigin),reason=upstream.reason)
+    plan = ProxyHeaderPlan(requestHeaders,isolateOrigin)
+    scope=routescope(server)
+    http = route(server,scope,"all","{/*path}") do incoming,response,next
+        proxyresponse(client,proxyurl(target,routeurl(scope,incoming.url)),incoming,plan)
     end
-    socket = wsroute(server,"{/*path}") do incoming,accept
-        url = proxyurl(target,incoming.url;prefix,websocket=true)
-        url===nothing && return nothing
-        upstream = try
-            websocket(client,url;headers=forwardheaders(incoming.headers,mapping;isolateOrigin,websocket=true))
-        catch
-            return nothing
-        end
-        downstream = accept()
-        upstreamtask = runtask() do
-            try
-                _relaywebsocket(upstream,downstream)
-            finally
-                HTTP.WebSockets.isclosed(downstream) || close(downstream)
-            end
-        end
-        try
-            _relaywebsocket(downstream,upstream)
-        finally
-            close(upstream)
-            HTTP.WebSockets.isclosed(downstream) || close(downstream)
-            try
-                wait(upstreamtask)
-            catch
-            end
-        end
+    socket = wsroute(server,scope,"{/*path}") do incoming,accept
+        url = proxyurl(target,routeurl(scope,incoming.url);websocket=true)
+        headers = forwardheaders(incoming.headers,plan;websocket=true)
+        relaypair(connectproxywebsocket(client,url,headers),accept)
     end
     http,socket
 end

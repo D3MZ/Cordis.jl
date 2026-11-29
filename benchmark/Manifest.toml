@@ -47,7 +47,7 @@ uuid = "e66e0078-7015-5450-92f7-15fbd957f2ae"
 version = "1.5.5+2"
 
 [[deps.Cordis]]
-deps = ["Base64", "CodecZlib", "Dates", "Downloads", "FileWatching", "HTTP", "JSON3", "Logging", "Pkg", "Random", "Reseau", "SHA", "Serialization", "Sockets", "TOML", "Tar", "URIs", "UUIDs", "YAML"]
+deps = ["Base64", "CodecZlib", "Dates", "Downloads", "FileWatching", "HTTP", "JSON3", "Logging", "Pkg", "PrecompileTools", "Random", "Reseau", "SHA", "Serialization", "Sockets", "TOML", "Tar", "URIs", "UUIDs", "YAML"]
 path = ".."
 uuid = "c64b6f1b-9a11-4bde-9a7a-41d53c21dc91"
 version = "0.1.0"

@@ -2,6 +2,9 @@ import FileWatching
 import JSON3
 import URIs
 
+public ishierarchical, decodename, directorylocation, resolvepath, containslocation,
+       slicerange, fsinitialize!, matchversion, sameidentity, EntryRef
+
 """Provider-independent filesystem error. Codes are the symbols used by Cordis."""
 struct FsError <: Exception
     code::Symbol
@@ -17,15 +20,16 @@ Base.showerror(io::IO, error::FsError) = print(io, error.code, ": ", error.messa
 """An absolute URI naming a filesystem location; construction does no I/O."""
 struct Location
     uri::URIs.URI
-    Location(uri::URIs.URI,::Val{:raw}) = new(uri)
+    url::String
+    Location(uri::URIs.URI,::Val{:raw}) = new(uri,string(uri))
 end
-Base.string(location::Location) = string(location.uri)
+Base.string(location::Location) = location.url
 Base.show(io::IO, location::Location) = print(io, "Location(", repr(string(location)), ")")
 Base.:(==)(left::Location, right::Location) = string(left) == string(right)
 Base.hash(location::Location, seed::UInt) = hash(string(location), seed)
-_hierarchical(location::Location) = startswith(location.uri.path, "/") || occursin(r"^[^:]+://", string(location))
+ishierarchical(location::Location) = startswith(location.uri.path, "/") || occursin(r"^[^:]+://", string(location))
 
-function _decodecomponent(value::AbstractString, location=nothing)
+function decodename(value::AbstractString, location=nothing)
     occursin(r"%(?![0-9a-fA-F]{2})", value) && throw(FsError(:InvalidPath, location, "invalid percent encoding"))
     decoded = URIs.unescapeuri(String(value))
     isvalid(decoded) || throw(FsError(:InvalidPath, location, "invalid UTF-8 in name"))
@@ -35,12 +39,12 @@ end
 function _location(uri::URIs.URI)
     isempty(uri.scheme) && throw(FsError(:InvalidPath, string(uri), "expected an absolute URI"))
     location = Location(uri,Val(:raw))
-    if _hierarchical(location)
+    if ishierarchical(location)
         (!isempty(uri.query) || !isempty(uri.fragment) || (endswith(string(uri), '?') || endswith(string(uri), '#'))) &&
             throw(FsError(:InvalidPath, location, "locations cannot contain a query or fragment"))
         for segment in split(uri.path, '/')
             occursin(r"%2f"i, segment) && throw(FsError(:InvalidPath, location, "encoded separators are not names"))
-            _decodecomponent(segment, location)
+            decodename(segment, location)
         end
     end
     location
@@ -67,51 +71,51 @@ _encodename(name::AbstractString) = URIs.escapeuri(name, character ->
     isascii(character) && Int(character) > 0x20 && !(character in ('%', '?', '#', '\\')))
 _isabsoluteurl(path::AbstractString) = occursin(r"^[a-zA-Z][a-zA-Z\d+.-]+:", path)
 _urlkey(location::Location) = rstrip(string(location), '/')
-_contains(parent::Location, child::Location) = _urlkey(child) == _urlkey(parent) ||
-    (_hierarchical(parent) && _hierarchical(child) && startswith(_urlkey(child), _urlkey(parent) * "/"))
+containslocation(parent::Location, child::Location) = _urlkey(child) == _urlkey(parent) ||
+    (ishierarchical(parent) && ishierarchical(child) && startswith(_urlkey(child), _urlkey(parent) * "/"))
 
-function _directorylocation(location::Location)
-    _hierarchical(location) || throw(FsError(:InvalidPath, location, "expected a hierarchical directory"))
-    path = endswith(location.uri.path, "/") ? location.uri.path : location.uri.path * "/"
-    _location(URIs.URI(location.uri; path, query=nothing, fragment=nothing))
+function directorylocation(location::Location)
+    ishierarchical(location) || throw(FsError(:InvalidPath, location, "expected a hierarchical directory"))
+    endswith(location.uri.path, "/") ? location :
+        _location(URIs.URI(location.uri; path=location.uri.path * "/", query=nothing, fragment=nothing))
 end
 
-function _resolvepath(path::AbstractString, base::Union{Nothing,Location})
-    _isabsoluteurl(path) && return Location(path)
+function pathorigin(::Nothing,path,scheme)
+    drive=occursin(r"^[A-Za-z]:/",path)
+    prefix=drive ? (scheme=="file" ? "///" : "/") : startswith(path,"/") ? "/" : "./"
+    prefix,path
+end
+pathorigin(network::RegexMatch,path,scheme) = "//"*network[1]*"/",SubString(path,nextind(path,lastindex(network.match)))
+function pathreference(path,scheme)
+    normalized=replace(String(path),'\\'=>'/')
+    prefix,remainder=pathorigin(match(r"^//([^/]+)",normalized),normalized,scheme)
+    names=split(remainder,'/';keepempty=true)
+    encoded=map(_encodename,filter(name->name ∉ ("","."),names))
+    trailing=!isempty(encoded) && last(names) ∈ ("",".","..") ? "/" : ""
+    prefix*join(encoded,'/')*trailing
+end
+function relativefilesystempath(path,base)
     base === nothing && throw(FsError(:InvalidPath, path, "a relative path needs a base URL"))
-    _hierarchical(base) || throw(FsError(:InvalidPath, base, "an opaque URL cannot resolve paths"))
-    normalized = replace(String(path), '\\' => '/')
-    prefix = "./"
-    network = match(r"^//([^/]+)", normalized)
-    if network !== nothing
-        prefix = "//" * network.captures[1] * "/"
-        normalized = normalized[nextind(normalized, lastindex(network.match)):end]
-    elseif occursin(r"^[A-Za-z]:/", normalized)
-        prefix = base.uri.scheme == "file" ? "///" : "/"
-    elseif startswith(normalized, "/")
-        prefix = "/"
-    end
-    names = split(normalized, '/'; keepempty=true)
-    encoded = [_encodename(name) for name in names if !(name in ("", "."))]
-    trailing = !isempty(encoded) && last(names) in ("", ".", "..") ? "/" : ""
-    reference = prefix * join(encoded, '/') * trailing
+    ishierarchical(base) || throw(FsError(:InvalidPath, base, "an opaque URL cannot resolve paths"))
+    reference=pathreference(path,base.uri.scheme)
     try
-        _location(URIs.resolvereference(_directorylocation(base).uri, reference))
+        _location(URIs.resolvereference(directorylocation(base).uri, reference))
     catch error
         error isa FsError && rethrow()
         throw(FsError(:InvalidPath, path, "cannot resolve path"; cause=error))
     end
 end
+resolvepath(path::AbstractString,base::Union{Nothing,Location}) = _isabsoluteurl(path) ? Location(path) : relativefilesystempath(path,base)
 
-function _resolvepath(names::Union{AbstractVector{<:AbstractString},Tuple{Vararg{AbstractString}}}, base::Union{Nothing,Location})
+function resolvepath(names::Union{AbstractVector{<:AbstractString},Tuple{Vararg{AbstractString}}}, base::Union{Nothing,Location})
     base === nothing && throw(FsError(:InvalidPath, nothing, "literal names need a base URL"))
     all(name -> !isempty(name) && !(name in (".", "..")) && !occursin('/', name), names) ||
         throw(FsError(:InvalidPath, nothing, "expected nonempty literal entry names"))
-    _hierarchical(base) || throw(FsError(:InvalidPath, base, "an opaque URL cannot resolve names"))
-    _location(URIs.resolvereference(_directorylocation(base).uri, "./" * join(_encodename.(names), '/')))
+    ishierarchical(base) || throw(FsError(:InvalidPath, base, "an opaque URL cannot resolve names"))
+    _location(URIs.resolvereference(directorylocation(base).uri, "./" * join(_encodename.(names), '/')))
 end
-_resolvepath(location::Location, base) = location
-_resolvepath(uri::URIs.URI, base) = _location(uri)
+resolvepath(location::Location, base) = location
+resolvepath(uri::URIs.URI, base) = _location(uri)
 
 """Provider promises, selected at the I/O boundary rather than in composition code."""
 Base.@kwdef struct FsCapabilities
@@ -160,18 +164,36 @@ for operation in (:fsread, :fswrite, :fsstat, :fsaccess, :fsmkdir, :fsreaddir,
 end
 fsinitialize!(::FsProvider, prefix::String) = nothing
 
-mutable struct FsMount
+function matchversion(stats::FsStats, expected::AbstractString, location::Location)
+    stats.type === :file && stats.version == expected || throw(FsError(:VersionMismatch, location, "file version differs"))
+    stats
+end
+fsidentity(provider::FsProvider, location::Location) = fsstat(provider, location; follow=false).version
+function sameidentity(provider, location, identity)
+    identity!==nothing && matchingidentity(provider,location,identity)
+end
+function matchingidentity(provider,location,identity)
+    try
+        fsidentity(provider, location) == identity
+    catch error
+        error isa FsError && error.code === :NotFound || rethrow()
+        false
+    end
+end
+
+public FsMount, mountat, requiremount, mountcontains, onmountchange
+
+struct FsMount
     prefix::String
     provider::FsProvider
 end
 mutable struct FileSystemState
-    guard::ReentrantLock
     mounts::Vector{FsMount}
-    watchers::Vector{Any}
+    changes::Vector{Any}
 end
 struct FileSystem
     ctx::Context
-    state::FileSystemState
+    state::Base.Lockable{FileSystemState,ReentrantLock}
     base::Union{Nothing,Location}
 end
 
@@ -179,12 +201,13 @@ function FileSystem(ctx::Context; baseurl=missing, publish=true)
     native = abspath(pwd())
     Sys.iswindows() && (native = "/" * replace(native,'\\'=>'/'))
     working = _location(URIs.URI(; scheme="file", host="", path=URIs.escapepath(native * "/")))
-    base = baseurl === missing ? working : baseurl === nothing ? nothing : _directorylocation(_resolvepath(baseurl, working))
-    fs = FileSystem(ctx, FileSystemState(ReentrantLock(), FsMount[], Any[]), base)
+    base = baseurl === missing ? working : baseurl === nothing ? nothing : directorylocation(resolvepath(baseurl, working))
+    fs = FileSystem(ctx, Base.Lockable(FileSystemState(FsMount[], Any[])), base)
     publish && provide(ctx, Symbol("std:fs"), fs)
     fs
 end
 scoped(fs::FileSystem, ctx::Context) = FileSystem(ctx, fs.state, fs.base)
+effect(acquire,fs::FileSystem;label="filesystem") = effect(acquire,fs.ctx;label)
 
 _basevalue(value::NamedTuple) = get(value, :baseurl, get(value, :baseUrl, nothing))
 _basevalue(value::AbstractDict) = get(value, :baseurl, get(value, :baseUrl, get(value, "baseUrl", nothing)))
@@ -192,52 +215,70 @@ _basevalue(value) = nothing
 function baseurl(fs::FileSystem)
     foldl(interceptionchain(fs.ctx, Symbol("std:fs")); init=fs.base) do base, value
         path = _basevalue(value)
-        path === nothing ? base : _directorylocation(_resolvepath(path, base))
+        path === nothing ? base : directorylocation(resolvepath(path, base))
     end
 end
-resolve(fs::FileSystem, path, base=baseurl(fs)) = _resolvepath(path, base)
+resolve(fs::FileSystem, path, base=baseurl(fs)) = resolvepath(path, base)
 
 function _prefix(prefix)
     value = string(prefix)
-    isempty(value) && return value
-    occursin(r"^[a-zA-Z][a-zA-Z\d+.-]*:$", value) && return lowercase(value)
-    string(_directorylocation(Location(value)))
+    scheme=occursin(r"^[a-zA-Z][a-zA-Z\d+.-]*:$",value)
+    isempty(value) || scheme ? lowercase(value) : string(directorylocation(Location(value)))
 end
-_matches(mount::FsMount, location::Location) = endswith(mount.prefix, ":") ?
-    location.uri.scheme * ":" == mount.prefix : startswith(string(location), mount.prefix) || string(location) * "/" == mount.prefix
+mountcontains(prefix::AbstractString,location::Location) = endswith(prefix,":") ?
+    location.uri.scheme*":"==prefix : startswith(string(location),prefix) || string(location)*"/"==prefix
+_matches(mount::FsMount,location::Location) = mountcontains(mount.prefix,location)
 
-function _matchmount(fs::FileSystem, location::Location)
-    lock(fs.state.guard) do
-        result = nothing
-        for mounted in fs.state.mounts
-            _matches(mounted, location) || continue
-            result === nothing || ncodeunits(mounted.prefix) > ncodeunits(result.prefix) || continue
-            result = mounted
-        end
-        result
+longerprefix(::Nothing,mount::FsMount) = mount
+longerprefix(previous::FsMount,mount::FsMount) = ncodeunits(mount.prefix)>ncodeunits(previous.prefix) ? mount : previous
+function mountat(fs::FileSystem, location::Location)
+    lock(fs.state) do state
+        foldl(longerprefix,Iterators.filter(mount->_matches(mount,location),state.mounts);init=nothing)
     end
 end
-function _route(fs::FileSystem, location::Location)
-    mounted = _matchmount(fs, location)
+function requiremount(fs::FileSystem, location::Location)
+    mounted = mountat(fs, location)
     mounted === nothing && throw(FsError(:NoProvider, location, "no provider is mounted"))
     mounted
+end
+
+mutable struct MountListener{F}
+    callback::F
+    active::Bool
+end
+"Subscribe to completed mount changes; callbacks run outside the registry lock."
+function onmountchange(callback,fs::FileSystem)
+    listener=MountListener(callback,true)
+    lock(fs.state) do state
+        push!(state.changes,listener)
+    end
+    ()->lock(fs.state) do state
+        listener.active=false
+        filter!(candidate->candidate!==listener,state.changes)
+        nothing
+    end
+end
+function notifymountchange!(fs)
+    listeners=lock(state->copy(state.changes),fs.state)
+    foreach(listener->listener.active && invokecallback(listener.callback),listeners)
+    nothing
 end
 
 function mount(fs::FileSystem, prefix, provider::FsProvider)
     key = _prefix(prefix)
     mounted = FsMount(key, provider)
     effect(fs.ctx; label="fs.mount") do
-        lock(fs.state.guard) do
-            any(item -> item.prefix == key, fs.state.mounts) && throw(ArgumentError("a provider is already mounted at $key"))
+        lock(fs.state) do state
+            any(item -> item.prefix == key, state.mounts) && throw(ArgumentError("a provider is already mounted at $key"))
             fsinitialize!(provider, key)
-            push!(fs.state.mounts, mounted)
+            push!(state.mounts, mounted)
         end
-        _reroutewatches!(fs)
+        notifymountchange!(fs)
         () -> begin
-            lock(fs.state.guard) do
-                filter!(item -> item !== mounted, fs.state.mounts)
+            lock(fs.state) do state
+                filter!(item -> item !== mounted, state.mounts)
             end
-            _reroutewatches!(fs)
+            notifymountchange!(fs)
             nothing
         end
     end
@@ -262,26 +303,19 @@ struct OtherRef <: EntryRef
     fs::FileSystem
     url::Location
 end
-function Base.getproperty(ref::EntryRef,name::Symbol)
-    name === :name && return entryname(ref)
-    getfield(ref,name)
-end
-function Base.getproperty(ref::DirEntryRef,name::Symbol)
-    name in (:reference,:type) && return getfield(ref,name)
-    getproperty(getfield(ref,:reference),name)
-end
+Base.getproperty(ref::EntryRef,name::Symbol) = name===:name ? entryname(ref) : getfield(ref,name)
+Base.getproperty(ref::DirEntryRef,name::Symbol) = name ∈ (:reference,:type) ? getfield(ref,name) : getproperty(getfield(ref,:reference),name)
 file(fs::FileSystem, path) = FileRef(fs, resolve(fs, path), (), false)
-directory(fs::FileSystem, path=".") = DirRef(fs, _directorylocation(resolve(fs, path)))
+directory(fs::FileSystem, path=".") = DirRef(fs, directorylocation(resolve(fs, path)))
 file(ref::DirRef, path) = FileRef(ref.fs, resolve(ref.fs, path, ref.url), (), false)
-directory(ref::DirRef, path=".") = DirRef(ref.fs, _directorylocation(resolve(ref.fs, path, ref.url)))
-entryname(ref::EntryRef) = _decodecomponent(last(split(rstrip(ref.url.uri.path, '/'), '/')), ref.url)
+directory(ref::DirRef, path=".") = DirRef(ref.fs, directorylocation(resolve(ref.fs, path, ref.url)))
+entryname(ref::EntryRef) = decodename(last(split(rstrip(ref.url.uri.path, '/'), '/')), ref.url)
 entryjson(ref::EntryRef) = (url=string(ref.url), name=entryname(ref))
 entryjson(ref::DirEntryRef) = (url=string(ref.url), name=entryname(ref), type=String(ref.type))
 file(ref::DirEntryRef{DirRef},path) = file(ref.reference,path)
 directory(ref::DirEntryRef{DirRef},path=".") = directory(ref.reference,path)
 Base.show(io::IO, ref::EntryRef) = print(io, nameof(typeof(ref)), "(", repr(string(ref.url)), ")")
-_aslocation(fs::FileSystem, ref::EntryRef) = ref.url
-_aslocation(fs::FileSystem, path) = resolve(fs, path)
+resolve(fs::FileSystem,ref::EntryRef) = ref.url
 
 struct ByteSlice
     start::Int
@@ -293,7 +327,7 @@ slice(ref::FileRef, start::Real=0, stop::Union{Nothing,Real}=nothing) =
     FileRef(ref.fs, ref.url, (ref.slices..., ByteSlice(_byteindex(start), _byteindex(stop))), true)
 _bound(value::Int, size::Int) = value < 0 ? max(size + value, 0) : min(value, size)
 _bound(::Nothing, size::Int) = size
-function _slicerange(slices, size::Int)
+function slicerange(slices, size::Int)
     foldl(slices; init=(0, size)) do (start, stop), range
         length = stop - start
         lower = _bound(range.start, length)
@@ -301,8 +335,16 @@ function _slicerange(slices, size::Int)
         (start + lower, start + upper)
     end
 end
+"The clamped half-open interval selected by one signed byte range."
+function slicerange(start,stop,size::Int)
+    lower=_bound(Int(start),size)
+    lower,max(lower,_bound(stop===nothing ? nothing : Int(stop),size))
+end
 
+include("filesystem_streams.jl")
 include("filesystem_io.jl")
+include("filesystem_publication.jl")
 include("filesystem_memory.jl")
 include("filesystem_local.jl")
+include("filesystem_glob.jl")
 include("filesystem_watch.jl")

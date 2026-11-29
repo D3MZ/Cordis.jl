@@ -1,0 +1,201 @@
+{
+  "schema_version": 1,
+  "features": [
+    {
+      "name": "Text",
+      "files": [
+        "src/text.jl"
+      ]
+    },
+    {
+      "name": "Project metadata",
+      "files": [
+        "src/project.jl"
+      ]
+    },
+    {
+      "name": "Context and services",
+      "files": [
+        "src/core.jl"
+      ]
+    },
+    {
+      "name": "Lifecycle",
+      "files": [
+        "src/effects.jl"
+      ]
+    },
+    {
+      "name": "Events",
+      "files": [
+        "src/events.jl"
+      ]
+    },
+    {
+      "name": "Logging",
+      "files": [
+        "src/logging.jl"
+      ]
+    },
+    {
+      "name": "Timers",
+      "files": [
+        "src/timers.jl"
+      ]
+    },
+    {
+      "name": "Environment",
+      "files": [
+        "src/environment.jl"
+      ]
+    },
+    {
+      "name": "Filesystem",
+      "files": [
+        "src/filesystem.jl",
+        "src/filesystem_io.jl",
+        "src/filesystem_streams.jl"
+      ]
+    },
+    {
+      "name": "Local provider",
+      "files": [
+        "src/filesystem_local.jl"
+      ]
+    },
+    {
+      "name": "Memory provider",
+      "files": [
+        "src/filesystem_memory.jl"
+      ]
+    },
+    {
+      "name": "File watching",
+      "files": [
+        "src/filesystem_watch.jl"
+      ]
+    },
+    {
+      "name": "Glob matching",
+      "files": [
+        "src/filesystem_glob.jl"
+      ]
+    },
+    {
+      "name": "Atomic publication",
+      "files": [
+        "src/filesystem_publication.jl"
+      ]
+    },
+    {
+      "name": "Loader",
+      "files": [
+        "src/loader.jl"
+      ]
+    },
+    {
+      "name": "Configuration journal",
+      "files": [
+        "src/loader_journal.jl"
+      ]
+    },
+    {
+      "name": "Include source",
+      "files": [
+        "src/loader_source.jl"
+      ]
+    },
+    {
+      "name": "Hot replacement",
+      "files": [
+        "src/loader_reload.jl"
+      ]
+    },
+    {
+      "name": "CLI",
+      "files": [
+        "src/cli.jl"
+      ]
+    },
+    {
+      "name": "Supervision",
+      "files": [
+        "src/cli_process.jl"
+      ]
+    },
+    {
+      "name": "Packages",
+      "files": [
+        "src/packages.jl",
+        "src/package_worker.jl"
+      ]
+    },
+    {
+      "name": "HTTP messages",
+      "files": [
+        "src/network/message.jl"
+      ]
+    },
+    {
+      "name": "HTTP client",
+      "files": [
+        "src/network/http.jl"
+      ]
+    },
+    {
+      "name": "WebSockets",
+      "files": [
+        "src/network/websocket.jl",
+        "src/network/websocket_adapter.jl"
+      ]
+    },
+    {
+      "name": "SOCKS",
+      "files": [
+        "src/network/socks.jl"
+      ]
+    },
+    {
+      "name": "HTTP server",
+      "files": [
+        "src/network/server.jl"
+      ]
+    },
+    {
+      "name": "Proxy",
+      "files": [
+        "src/network/proxy.jl"
+      ]
+    },
+    {
+      "name": "SSE",
+      "files": [
+        "src/network/sse.jl"
+      ]
+    },
+    {
+      "name": "MIME",
+      "files": [
+        "src/network/mime.jl",
+        "src/network/mime-detection.jl",
+        "src/network/mime-types.jl",
+        "src/network/mime-source.jl",
+        "src/network/mime-signatures.jl",
+        "src/network/mime-containers.jl",
+        "src/network/mime-rules.jl"
+      ]
+    },
+    {
+      "name": "Static files",
+      "files": [
+        "src/network/static.jl"
+      ]
+    }
+  ],
+  "entrypoints": [
+    "src/Cordis.jl",
+    "src/network.jl",
+    "src/precompile.jl"
+  ],
+  "methodology": "Rows consume columns. Private cross-feature references are coupling candidates; exported/public names and Base protocols are explicit contracts. Declaring a contract does not establish behavioral independence. Static name resolution cannot prove behavior or resolve arbitrary callbacks. All direct field writes are retained for ownership review. Feature boundaries follow the manifest; baseline monoliths can conceal dependencies that later file separation exposes."
+}

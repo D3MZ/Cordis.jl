@@ -1,6 +1,6 @@
 Design baseline 0.2 · 28 November 2026 · Target: [D3MZ/Cordis.jl](https://github.com/D3MZ/Cordis.jl)
 
-Cordis.jl implements the pinned Cordis component, effect, dependency and lifecycle behavior through native Julia representations. V1 preserves the source semantics; language-specific machinery receives documented Julia substitutes. The full upstream package inventory maps to a mathematical core and explicit host capabilities. This document records the reviewed design baseline. The [implementation notes](implementation.md) describe the current host adaptations; the [README](../README.md) and generated benchmark report record measured coverage and performance for a particular revision.
+Cordis.jl implements the pinned Cordis component, effect, dependency and lifecycle behavior through native Julia representations. V1 preserves the source semantics; language-specific machinery receives documented Julia substitutes. The full upstream package inventory maps to a mathematical core and explicit host capabilities. This document records the reviewed design baseline. The [implementation notes](implementation.md) describe the current host adaptations; the [ownership and axiomatic design document](architecture.md) records the refactor and DSM. The [README](../README.md) and generated benchmark report record measured coverage and performance for a particular revision.
 
 Baseline: the supplied 92-page paper, [*A Programming Paradigm for Spatiotemporal Composability*, v1](https://arxiv.org/abs/2608.25512v1), and [cordiverse/cordis at 7e04ed8](https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c), whose core is `4.0.0-rc.14`. The repository snapshot contains 23 package workspaces and 282 tracked files. The starting point is the recovered composition, inverse, set and pure-planning decisions from *Julia Forever — Architecture Specification*, revision 0.19, supplemented by the [current Components specification at a5b2431](https://github.com/D3MZ/Components.jl/blob/a5b243134bb0176bcbb7ebd37eab3226c491db9e/README.md). The original standalone revision was not located.
 
@@ -38,6 +38,8 @@ The inventory has 180 feature/behavior rows. Each records the observed contract,
 7. Keep the core independent of HTTP, filesystem implementations, package managers, CLI presentation, and any agent harness. Those capabilities participate through the same context and ownership rules as other components.
 
 8. Target Julia 1.13 initially; pin an exact Julia version for each benchmark run. The current stable release is [1.13.4](https://julialang.org/downloads/). No speed ratio, latency budget, memory budget, or zero-allocation result is claimed before measurement.
+
+9. Keep coupled internals within their actual feature. Another feature consumes declared values and operations; it does not mutate the owner's private state. Feature boundaries remain explicit in the DSM, including legitimate protocol dependencies. A diagonal matrix of implementation references is not a claim that all feature dependencies disappear.
 
 “Native Julia” means Julia interfaces and execution, with Base/stdlib where suitable and established Julia packages for substantial protocols. It does not require rebuilding HTTP, TLS, package resolution, or parsing libraries.
 

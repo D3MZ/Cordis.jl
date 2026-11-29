@@ -9,92 +9,102 @@ Base.haskey(environment::EnvironmentSnapshot, key) = haskey(environment.values, 
 Base.get(environment::EnvironmentSnapshot, key, default) = get(environment.values, key, default)
 Base.copy(environment::EnvironmentSnapshot) = copy(environment.values)
 
-function parsedotenv(source::AbstractString)
-    values = Dict{String,String}()
-    pattern = r"(?:^|\n)\s*(?:export\s+)?([\w.-]+)\s*(?:=\s*|:\s+)(\"(?:\\.|[^\"])*\"|'[^']*'|`[^`]*`|[^\r\n#]*)"m
-    for matched in eachmatch(pattern, replace(String(source), "\r\n" => "\n"))
-        key = String(matched.captures[1])
-        value = strip(String(matched.captures[2]))
-        if length(value) >= 2 && first(value) in ('\"', '\'', '`') && last(value) == first(value)
-            delimiter = first(value)
-            value = value[nextind(value, firstindex(value)):prevind(value, lastindex(value))]
-            delimiter == '\"' && (value = replace(value, "\\n" => "\n", "\\r" => "\r"))
-        end
-        values[key] = value
+const DOTENV_ASSIGNMENT = r"(?:^|\n)\s*(?:export\s+)?([\w.-]+)\s*(?:=\s*|:\s+)(\"(?:\\.|[^\"])*\"|'[^']*'|\x60[^\x60]*\x60|[^\r\n#]*)"m
+const ENVIRONMENT_REFERENCE = r"(?<!\\)\$(?:\{([A-Za-z_][A-Za-z_0-9]*)(?:(:-|-|:\+|\+)([^}]*))?\}|([A-Za-z_][A-Za-z_0-9]*))"
+
+function dotenvvalue(source)
+    value = strip(String(source))
+    quoted = length(value) >= 2 && first(value) in ('\"', '\'', Char(96)) && last(value) == first(value)
+    if quoted
+        delimiter = first(value)
+        value = value[nextind(value, firstindex(value)):prevind(value, lastindex(value))]
+        value = delimiter == '\"' ? replace(value, "\\n" => "\n", "\\r" => "\r") : value
     end
-    values
+    value
 end
 
+parsedotenv(source::AbstractString) = Dict(String(matched.captures[1]) => dotenvvalue(matched.captures[2]) for matched in eachmatch(DOTENV_ASSIGNMENT, replace(String(source), "\r\n" => "\n")))
+
+environmentterm(::Nothing, current, defined, fallback) = current
+environmentterm(::Val{Symbol(":-")}, current, defined, fallback) = isempty(current) ? fallback() : current
+environmentterm(::Val{Symbol("-")}, current, defined, fallback) = defined ? current : fallback()
+environmentterm(::Val{Symbol(":+")}, current, defined, fallback) = isempty(current) ? "" : fallback()
+environmentterm(::Val{Symbol("+")}, current, defined, fallback) = defined ? fallback() : ""
+environmentterm(operator::AbstractString, arguments...) = environmentterm(Val(Symbol(operator)), arguments...)
+
+function environmentvariable(parsed, process, key, ancestors)
+    get(process, key) do
+        haskey(ancestors, key) ? "" : environmentvalue(String(get(parsed, key, "")), parsed, process, Base.ImmutableDict(ancestors, key => nothing))
+    end
+end
+
+function environmentreference(token, parsed, process, ancestors)
+    matched = match(ENVIRONMENT_REFERENCE, token)
+    key = String(something(matched.captures[1], matched.captures[4]))
+    current = String(environmentvariable(parsed, process, key, ancestors))
+    defined = haskey(process, key) || haskey(parsed, key)
+    fallback = () -> environmentvalue(String(something(matched.captures[3], "")), parsed, process, ancestors)
+    environmentterm(matched.captures[2], current, defined, fallback)
+end
+
+function environmentvalue(value, parsed, process, ancestors)
+    expanded = replace(value, ENVIRONMENT_REFERENCE => token -> environmentreference(token, parsed, process, ancestors))
+    replace(expanded, "\\\$" => "\$")
+end
+
+"Pure recursive substitution; process values dominate file values, and a cycle contributes the empty string."
 function expandenvironment(parsed::AbstractDict, process::AbstractDict=ENV)
-    result = Dict{String,String}(String(key) => String(value) for (key, value) in process)
-    resolving = Set{String}()
-    function resolvevariable(key::String)
-        haskey(process, key) && return String(process[key])
-        key in resolving && return ""
-        haskey(parsed, key) || return ""
-        push!(resolving, key)
-        value = expandvalue(String(parsed[key]))
-        delete!(resolving, key)
-        result[key] = value
-        value
-    end
-    function expandvalue(value::String)
-        expression = r"(?<!\\)\$(?:\{([A-Za-z_][A-Za-z_0-9]*)(?:(:-|-|:\+|\+)([^}]*))?\}|([A-Za-z_][A-Za-z_0-9]*))"
-        expanded = replace(value, expression => token -> begin
-            matched = match(expression, token)
-            key = String(something(matched.captures[1], matched.captures[4]))
-            operator = matched.captures[2]
-            fallback = something(matched.captures[3], "")
-            defined = haskey(process, key) || haskey(parsed, key)
-            current = resolvevariable(key)
-            operator === nothing && return current
-            operator == ":-" && return isempty(current) ? expandvalue(String(fallback)) : current
-            operator == "-" && return defined ? current : expandvalue(String(fallback))
-            operator == ":+" && return isempty(current) ? "" : expandvalue(String(fallback))
-            defined ? expandvalue(String(fallback)) : ""
-        end)
-        replace(expanded, "\\\$" => "\$")
-    end
-    foreach(key -> resolvevariable(String(key)), keys(parsed))
-    merge!(result, Dict{String,String}(String(key) => String(value) for (key, value) in process))
-    result
+    ancestry = Base.ImmutableDict{String,Nothing}()
+    expanded = Dict{String,String}(String(key) => environmentvariable(parsed, process, String(key), ancestry) for key in keys(parsed))
+    merge!(expanded, Dict{String,String}(String(key) => String(value) for (key, value) in process))
 end
 
 const _environmentlock = ReentrantLock()
+
+"The filesystem boundary distinguishes an absent optional dotenv file from a failed read."
+function readdotenv(source)
+    try
+        parsedotenv(read(source, String))
+    catch error
+        error isa FsError && error.code === :NotFound || rethrow()
+        Dict{String,String}()
+    end
+end
+
+function installenvironment!(names, values)
+    lock(_environmentlock) do
+        changed = filter(key -> get(ENV, key, nothing) != values[key], collect(names))
+        previous = Dict(key => get(ENV, key, nothing) for key in changed)
+        foreach(key -> ENV[key] = values[key], changed)
+        previous
+    end
+end
+
+restoreenvironment!(key, ::Nothing) = delete!(ENV, key)
+restoreenvironment!(key, value::AbstractString) = ENV[key] = value
+
+function restoreenvironment!(previous::AbstractDict, values::AbstractDict)
+    lock(_environmentlock) do
+        unchanged = filter(key -> get(ENV, key, nothing) == values[key], collect(keys(previous)))
+        foreach(key -> restoreenvironment!(key, previous[key]), unchanged)
+    end
+    nothing
+end
+
+function populateenvironment!(ctx, names, values)
+    effect(ctx; label="env.populate") do
+        previous = installenvironment!(names, values)
+        () -> restoreenvironment!(previous, values)
+    end
+end
 
 function environment(ctx::Context; populate::Bool=false)
     fs = service(ctx, Symbol("std:fs"))
     mode = get(ENV, "NODE_ENV", "development")
     paths = (".env", ".env.local", ".env.$mode", ".env.$mode.local")
-    contents = map(paths) do path
-        try
-            parsedotenv(read(file(fs, path), String))
-        catch error
-            error isa FsError && error.code === :NotFound || rethrow()
-            Dict{String,String}()
-        end
-    end
-    merged = foldl(merge, contents; init=Dict{String,String}())
+    merged = mapfoldl(path -> readdotenv(file(fs, path)), merge!, paths; init=Dict{String,String}())
     values = expandenvironment(merged)
-    if populate
-        effect(ctx; label="env.populate") do
-            previous = Dict{String,Union{Nothing,String}}()
-            lock(_environmentlock) do
-                for key in keys(merged)
-                    get(ENV, key, nothing) == values[key] && continue
-                    previous[key] = get(ENV, key, nothing)
-                    ENV[key] = values[key]
-                end
-            end
-            () -> lock(_environmentlock) do
-                for (key, prior) in previous
-                    get(ENV, key, nothing) == values[key] || continue
-                    prior === nothing ? delete!(ENV, key) : (ENV[key] = prior)
-                end
-                nothing
-            end
-        end
-    end
+    populate && populateenvironment!(ctx, keys(merged), values)
     snapshot = EnvironmentSnapshot(values)
     provide(ctx, Symbol("std:env"), snapshot)
     snapshot

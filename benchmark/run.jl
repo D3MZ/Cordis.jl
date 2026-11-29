@@ -29,7 +29,7 @@ function samejson(left,right)
     left isa AbstractString && right isa AbstractString && return left==right
     false
 end
-observe(callback) = Cordis._awaitresult(callback())
+observe(callback) = Cordis.resolvecompletion(callback())
 function gitrevision()
     revision=strip(read(Cmd(Cmd(["git","rev-parse","HEAD"]);dir=REPOSITORY_ROOT),String))
     changed=read(Cmd(Cmd(["git","status","--porcelain","--untracked-files=normal","--","src","benchmark","Project.toml","Manifest.toml",".github",".gitignore",":(exclude)benchmark/results"]);dir=REPOSITORY_ROOT),String)

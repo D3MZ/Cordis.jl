@@ -20,21 +20,53 @@ The initial CI lane uses one Julia execution thread and one Node primary event l
 
 Run the commands in the repository README. The committed Julia environment and npm lockfile pin benchmark dependencies. prepare-reference.mjs checks out the exact reference commit, installs its immutable Yarn lock, and builds its workspaces. reference.mjs compiles an upstream helper directly when the release build emitted only its declaration; those helper imports remain actual pinned source.
 
+prepare-comparisons.mjs checks out the pre-refactor Julia baseline and actual Components.jl revision recorded in comparisons.json. Both Julia revisions run with the same BenchmarkTools version, CPU, thread settings, requested samples, and time budget. Their observations and expected descriptors must agree. The report rejects a missing or mismatched baseline instead of interpreting it as an improvement.
+
 | Environment variable | Meaning | Default |
 |---|---|---|
 | CORDIS_FEATURES | Comma-separated feature IDs | All 180 |
 | CORDIS_VALIDATE_ONLY | Observation pass without timing | false |
-| CORDIS_BENCH_SECONDS | Timing budget per feature | 0.2 |
-| CORDIS_BENCH_SAMPLES | Requested samples/iterations | 100 |
+| CORDIS_BENCH_SECONDS | Timing budget per feature | Paired runners: 0.2; Components and ownership: 0.15 |
+| CORDIS_BENCH_SAMPLES | Requested samples/iterations | Paired runners: 100; Components: 1000; ownership: 30 |
 | CORDIS_JULIA_RESULTS | Julia report path | benchmark/results/julia.json |
 | CORDIS_NODE_RESULTS | Node report path | benchmark/results/node.json |
+| CORDIS_BEFORE_RESULTS | Baseline input to the combined report | benchmark/results/before.json |
+| CORDIS_COMPONENTS_RESULTS | Actual Components comparison output/input | benchmark/results/components.json |
+| CORDIS_COMPONENTS_CASES | Comma-separated operation-size IDs for a local investigation | All 12 |
+| CORDIS_ISOLATION_RESULTS | Native ownership output/input | benchmark/results/isolation.json |
+| CORDIS_ARCHITECTURE_RESULTS | Source audit output/input | benchmark/results/architecture.json |
 
 BenchmarkTools and Tinybench stop according to their own sampling rules, so the actual sample counts are reported. Tinybench's minimum-iteration rule can exceed its time budget for slow resource operations. p99 refers to individual workload samples with one evaluation each; it is not an application request-latency SLO.
 
+CI requests 1,000 samples for the Julia lanes and 30 iterations for the upstream Node lane, each with a 0.15-second timing budget. BenchmarkTools can stop at that budget; a higher sample ceiling gives short kernels enough observations without multiplying slow subprocess workloads. Tinybench's iteration minimum remains lower because it must complete those iterations even when the time budget has elapsed. The before/after Julia comparison uses identical settings.
+
 The Node lane uses `--expose-internals` for HMR and `NODE_USE_ENV_PROXY=0` for explicit, local proxy fixtures. Pinned Cordis derives an internal Undici Agent constructor from the global dispatcher's constructor; an ambient EnvHttpProxyAgent changes connector behavior. The runtime arguments and automatic proxy setting are recorded in the results. Tinybench receives an explicit async mode derived from the completed observation, avoiding its extra, unawaited async-detection invocation for ordinary functions that return promises.
+
+## Components.jl and the 20% target
+
+components.jl loads actual Components.jl source from the pinned checkout. Each backend declares the same arithmetic dependency chain and returns the same value and reverse cleanup trace. It uses public runtime operations, including complete dependency activation and disposal. It does not emulate Components with a simplified dictionary or skip Cordis lifecycle work.
+
+| Workload | Timed operation | Outside timing |
+| --- | --- | --- |
+| lookup | Live public lookup of the final service | Definition, key construction, runtime construction, disposal |
+| scoped_lookup | Lookup from descendant scopes through the real scope resolver | Definition, key construction, runtime construction, disposal |
+| lifecycle | Runtime construction, activation, value read, reverse cleanup, disposal | Component declarations and immutable keys |
+| replacement | Replace the root, await affected consumers, read, restore original root, await and read | Initial live runtime and component declarations |
+
+Every operation runs at chain lengths 1, 8, and 32. A lookup reads mutable runtime state, and both lanes receive preconstructed native keys. Cordis keeps service-name/realm identity and cooperative ownership; Components keeps Type contracts and its locked synchronous transaction machinery. Their additional failure, reentry, and hot-code-generation guarantees are not identical. Successful common operations remain directly comparable, with these differences documented.
+
+The target is `Cordis.jl median / Components.jl median ≤ 1.20`. Faster Cordis results satisfy the target. The report recomputes every ratio from measured data and records the number meeting the target. Semantic validity and performance-target attainment are separate results: a valid measurement can miss the target. Shared-runner noise is visible in raw samples and does not justify deleting an unfavorable row.
+
+## Ownership and architecture
+
+isolation.jl measures actual public operations for exporter replacement, diagnostic sink failure, independent realm replacement, and Pkg subprocess activation isolation. These are native Julia contracts. They do not add invented JavaScript timings to the 180-row parity lane. Package isolation resolves an empty offline project and repeatedly observes the caller's active project while the child operation runs.
+
+architecture.jl uses `Meta.parseall`, the explicit architecture.json file manifest, and Boolean reachability. It records private cross-feature references separately from declared protocols, retaining direct field writes for ownership review. Every production file must have an owner. The generated SVG shows the before/after implementation references and the remaining declared dependencies. See [architecture.md](../docs/architecture.md) for axiomatic design and the audit's limits.
+
+Raw architecture records and benchmark samples are CI artifacts. latest.json retains the compact matrices, source metrics, all feature comparisons, and the actual Components/ownership measurements. It does not claim that public declarations or finite benchmark witnesses prove arbitrary callback independence.
 
 ## CI publication
 
-The workflow runs both languages, writes a combined report even when a feature fails, uploads raw timing/observation artifacts, and updates the README and compact latest report on main. A pull-request run only publishes artifacts and its workflow summary. The publication step checks that main still points to the measured source revision before pushing; an older run cannot overwrite a newer source revision's report.
+The workflow runs all measurement lanes sequentially, writes a combined report even when a feature fails, uploads raw timing/observation artifacts, and updates the README, compact latest report, report document, and DSM SVG on main. A pull-request run only publishes artifacts and its workflow summary. The publication step checks that main still points to the measured source revision before pushing; an older run cannot overwrite a newer source revision's report.
 
-The CI token's report commit does not trigger another push workflow. Coverage/semantic failures still fail the workflow after the report has been written. Performance ratios do not have a pass/fail threshold on shared GitHub runners.
+The CI token's report commit does not trigger another push workflow. Coverage/semantic failures, missing comparison measurements, unowned production files, and private cross-feature references fail the workflow after the report has been written. The Components performance target is published per row and as a separate aggregate result; shared-runner timing alone does not fail an otherwise valid report.
