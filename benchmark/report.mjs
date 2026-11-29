@@ -246,15 +246,18 @@ for (const [filename, contents] of diagrams) await persist(resolve(resultsRoot, 
 const cell = value => String(value ?? 'unavailable').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
 const number = value => Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—';
 const milliseconds = value => Number.isFinite(value) ? (value / 1e6).toLocaleString('en-US', { maximumSignificantDigits: 3 }) : '—';
-const ratio = value => positive(value) ? value.toLocaleString('en-US', { maximumSignificantDigits: 3 }) + '×' : '—';
+const speedup = value => positive(value) ? value.toLocaleString('en-US', { maximumSignificantDigits: 3 }) + '×' : '—';
 const repository = process.env.GITHUB_REPOSITORY ?? 'D3MZ/Cordis.jl';
 const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
   ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
-const rowsText = rows.map(row => '| ' + [
-  row.id, cell(row.contract), milliseconds(row.julia_timing?.median_ns), milliseconds(row.cordis_timing?.median_ns),
-  ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples),
-].join(' | ') + ' |');
-const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'partial-witnesses' ? 'partial evidence' : 'evidence incomplete';
+const escapeHtml = value => String(value ?? 'unavailable').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/[\r\n]+/g, ' ');
+const htmlRow = values => '<tr>' + values.map((value, index) => '<td' + (index >= 2 && index <= 8 ? ' align="right"' : '') + '>' + escapeHtml(value) + '</td>').join('') + '</tr>';
+const rowsText = rows.map(row => htmlRow([
+  row.id, row.contract, speedup(row.cordis_over_julia),
+  milliseconds(row.julia_timing?.median_ns), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples),
+  milliseconds(row.cordis_timing?.median_ns), number(row.cordis_timing?.samples),
+]));
+const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'full-family-witnesses' ? 'feature-family coverage' : 'evidence incomplete';
 const readme = [
   '# Benchmarks', '',
   'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : '') + ' · [Raw results](benchmark/results/latest.json)', '',
@@ -265,9 +268,14 @@ const readme = [
   '### Structural dependencies and state ownership (DSM)', '',
   '![Structural dependencies and state ownership](benchmark/results/architecture.svg)', '',
   '## Performance', '',
-  '| ID | Measured operation | Cordis.jl median (ms) | Cordis median (ms) | Speedup | Julia bytes | Julia allocations | Samples (Julia / Cordis) |',
-  '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
-  ...rowsText, '',
+  "<table>",
+  "<thead>",
+  "<tr><th rowspan=\"2\">ID</th><th rowspan=\"2\">Measured operation</th><th rowspan=\"2\">Speedup</th><th colspan=\"4\">Cordis.jl</th><th colspan=\"2\">Cordis</th></tr>",
+  "<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Samples</th><th>Median (ms)</th><th>Samples</th></tr>",
+  "</thead>",
+  "<tbody>",
+  ...rowsText,
+  '</tbody>', '</table>', '',
 ].join('\n');
 await persist(resolve(repositoryRoot, 'README.md'), readme);
 console.log(counts.matched + '/' + counts.total + ' upstream comparisons; ' + status);

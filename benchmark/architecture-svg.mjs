@@ -58,22 +58,20 @@ export function architectureSvg(report) {
 }
 
 export function substitutionSvg(report) {
-  const features = report.feature_names;
-  const pitch = 17, left = 165, offset = 520, width = 1240, height = 190 + features.length * pitch;
-  const declared = report.declared_coupling;
-  const unexpected = (row, column) => row !== column && !declared.some(edge => edge.requirement === report.requirements[row] && edge.parameter === report.parameters[column]);
+  const full = report.full_matrix;
+  const features = full.feature_names;
+  const pitch = 14, left = 170, panelWidth = left + (full.requirements.length + 1) * pitch + 30;
+  const width = 2 * panelWidth + 40, height = 158 + Math.max(features.length, full.requirements.length) * pitch;
+  const declared = full.declared_coupling;
+  const unexpected = (row, column) => row !== column && !declared.some(edge => edge.requirement === full.requirements[row] && edge.parameter === full.parameters[column]);
   const text = [
-    '<text class="title" x="20" y="30">Feature substitution coverage</text>',
-    '<text class="note" x="20" y="50">Each cell refers only to the specified fixture and observed contract. A finite witness does not establish independence for a whole feature family.</text>',
-    matrixPanel(report.observation_matrix, report.requirements, 'Parameter matrix: authoritative', 'Change = filled; measured unchanged = white', 20, 63, 24, left, report.parameters, unexpected),
-    '<text class="note" x="20" y="455">Blue off-diagonal cell: service parameter changes its declared consumer.</text>',
-    '<text class="note" x="20" y="477">Equal-contract memory-to-local provider substitution is a separate witness.</text>',
-    '<text class="note" x="20" y="499">Its independently seeded fixtures do not test data migration.</text>',
-    matrixPanel(report.feature_matrix, features, 'Family rollup: measured or unverified', 'Filled = change · white = unchanged · gray ? = unverified', offset, 63, pitch, left),
-    '<text class="note" x="20" y="' + (height - 35) + '">Rows: observed feature contracts. Columns: independently substituted feature parameters.</text>',
-    '<text class="note" x="20" y="' + (height - 16) + '">The family rollup takes the maximum over measured contracts; it cannot display the service-to-consumer effect inside one family.</text>',
+    '<text class="title" x="20" y="30">Functional independence (FR–DP)</text>',
+    '<text class="note" x="20" y="50">' + full.requirements.length + ' measured contracts · ' + features.length + ' feature families · 1 = change · 0 = unchanged · ? = unverified</text>',
+    matrixPanel(full.observation_matrix, full.requirements, 'Parameter matrix', 'Rows: observed requirements · columns: changed parameters', 20, 63, pitch, left, full.parameters, unexpected),
+    matrixPanel(full.feature_matrix, features, 'Feature matrix', 'Maximum measured response across contracts in each family', 20 + panelWidth, 63, pitch, left),
+    '<text class="note" x="20" y="' + (height - 15) + '">Blue: declared service → consumer effect · red: undeclared effect · finite contract observations, not universal independence</text>',
   ];
-  return svg(width, height, 'Measured feature substitutions with explicit unknown cells', text.join('\n'));
+  return svg(width, height, 'Functional independence and feature coverage', text.join('\n'));
 }
 export function axiomaticSvg(report) {
   const count = report.requirements.length, pitch = 38, left = 164;

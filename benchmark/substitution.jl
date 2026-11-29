@@ -305,6 +305,8 @@ function substitutionrevision()
     revision * (isempty(changes) ? "" : "+dirty")
 end
 
+include("fullmatrix.jl")
+
 function main()
     output = get(ENV, "CORDIS_SUBSTITUTION_RESULTS", joinpath(@__DIR__, "results", "substitution.json"))
     report = nothing
@@ -314,6 +316,7 @@ function main()
         @test matrix == SUBSTITUTION_EXPECTED
         negative = perturbsubstitution(1; coupled=true)
         provider = providersubstitution()
+        full_matrix = fullmatrixreport()
         coverage = substitutioncoverage()
         observed = Set(SUBSTITUTION_FAMILIES)
         featurematrix = [row.name in observed && column.name in observed ?
@@ -334,7 +337,7 @@ function main()
             observation_matrix=[collect(row) for row in eachrow(matrix)], expected_matrix=[collect(row) for row in eachrow(SUBSTITUTION_EXPECTED)],
             declared_coupling=[(; requirement="Declared consumer", parameter="Service implementation")], perturbations,
             provider_substitutions=[provider], negative_controls=[(; id="undeclared-cli-effect", detected=true, negative.parameter, negative.before, negative.after, negative.changed, negative.mismatch)],
-            coverage, feature_names=String.(getproperty.(SUBSTITUTION_FEATURES, :name)), feature_matrix=[collect(row) for row in eachrow(featurematrix)])
+            coverage, feature_names=String.(getproperty.(SUBSTITUTION_FEATURES, :name)), feature_matrix=[collect(row) for row in eachrow(featurematrix)], full_matrix)
     end
     counts = Test.get_test_counts(tests)
     assertions = (; passed=counts.passes + counts.cumulative_passes, failed=counts.fails + counts.cumulative_fails,

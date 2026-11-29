@@ -9,6 +9,12 @@ const [substitution, review, architecture, manifest] = await Promise.all([
 const fixture = { substitution, review, architecture: architecture.after, features: manifest.features.map(row => row.name), revision: substitution.source_revision };
 assert.deepEqual(verifyEvidence(fixture).errors, []);
 const corruptions = [
+  ['missing full matrix', fixture => delete fixture.substitution.full_matrix],
+  ['missing full-matrix feature', fixture => fixture.substitution.full_matrix.parameter_features.pop()],
+  ['invented full-matrix cell', fixture => fixture.substitution.full_matrix.feature_matrix[0][1] = 1],
+  ['missing full-matrix perturbation', fixture => fixture.substitution.full_matrix.perturbations.pop()],
+  ['missing full-matrix negative control', fixture => delete fixture.substitution.full_matrix.negative_control],
+  ['incomplete full-matrix cleanup', fixture => fixture.substitution.full_matrix.perturbations[12].cleanup_after_disposal[12] = 0],
   ['missing observations', fixture => delete fixture.substitution.observation_matrix],
   ['unknown cells filled as zero', fixture => fixture.substitution.feature_matrix[0][0] = 0],
   ['missing intended effect', fixture => fixture.substitution.observation_matrix[0][0] = 0],

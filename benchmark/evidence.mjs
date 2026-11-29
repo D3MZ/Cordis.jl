@@ -1,4 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
+import { readFileSync } from 'node:fs';
+
+const fullSpecs = JSON.parse(readFileSync(new URL('./fullmatrix.json', import.meta.url), 'utf8'));
 
 const requirementNames = ['Service value', 'Event result', 'Log exporter', 'Memory contents', 'CLI aliases', 'Timer callback', 'Environment snapshot', 'Loader entry', 'Include entry', 'Journal reduction', 'Lifecycle inverse', 'Declared consumer'];
 const parameterNames = ['Service implementation', 'Event implementation', 'Exporter implementation', 'Memory mount implementation', 'Command implementation', 'Timer callback implementation', 'Environment input', 'Loader configuration', 'Include document', 'Journal changes', 'Effect inverse implementation', 'Consumer implementation'];
@@ -109,6 +112,51 @@ export function verifyEvidence({ substitution, review, architecture, features, r
     return rows.length && columns.length ? Math.max(...rows.flatMap(rowIndex => columns.map(columnIndex => expectedMatrix[rowIndex][columnIndex]))) : null;
   }));
   equal(substitution?.feature_matrix, featureMatrix, 'Substitution: unverified pairs or measured rollup differ');
+  const full = substitution?.full_matrix;
+  const fullRequirements = [...requirementNames, ...fullSpecs.map(spec => spec.requirement)];
+  const fullParameters = [...parameterNames, ...fullSpecs.map(spec => spec.parameter)];
+  const fullFamilies = [...familyNames, ...fullSpecs.map(spec => spec.family)];
+  const fullBaseline = [...baseline, ...fullSpecs.map(spec => spec.before)];
+  const fullValues = [...replacementValues, ...fullSpecs.map(spec => spec.after)];
+  const fullExpected = fullRequirements.map((_, row) => fullParameters.map((_, column) => Number(row === column || (row === 11 && column === 0))));
+  const fullBindingRows = [...bindingRows, ...fullSpecs.map((_, index) => index + parameterNames.length)];
+  const allFamilies = new Set(fullFamilies);
+  check(allFamilies.size === features.length && features.every(feature => allFamilies.has(feature)) && fullSpecs.length === 19, 'Full matrix: incomplete feature inventory');
+  equal(full?.requirements, fullRequirements, 'Full matrix: requirement inventory differs');
+  equal(full?.parameters, fullParameters, 'Full matrix: parameter inventory differs');
+  equal(full?.requirement_features, fullFamilies, 'Full matrix: requirement family mapping differs');
+  equal(full?.parameter_features, fullFamilies, 'Full matrix: parameter family mapping differs');
+  equal(full?.feature_names, features, 'Full matrix: feature inventory differs');
+  equal(full?.observation_matrix, fullExpected, 'Full matrix: observed responses differ');
+  equal(full?.expected_matrix, fullExpected, 'Full matrix: expected responses differ');
+  equal(full?.declared_coupling, [{ requirement: 'Declared consumer', parameter: 'Service implementation' }], 'Full matrix: declared consumer edge differs');
+  const fullReplacements = inventory(full?.perturbations, fullParameters, 'parameter', 'Full matrix');
+  function verifyFullPerturbation(row, column, coupled = false) {
+    const parameter = fullParameters[column];
+    const after = structuredClone(fullBaseline);
+    after[column] = fullValues[column];
+    if (column === 0) after[11] = 8;
+    if (coupled) after[4] = [11, 11, 2];
+    const changed = fullExpected.map(values => Boolean(values[column]));
+    const restarted = changed.map(value => value && ![7, 8, 9].includes(column));
+    const starts = restarted.map(value => 1 + Number(value));
+    if (coupled) changed[4] = true;
+    const expected = { before: fullBaseline, after, changed, starts, cleanup: restarted.map(Number),
+      binding_identity_preserved: fullBindingRows.map(index => index < 0 || !restarted[index]),
+      fiber_identity_preserved: Array(fullParameters.length).fill(true), active: true, environment_unchanged: true,
+      mismatch: { unexpected: coupled ? [5] : [], missing: [] }, cleanup_after_disposal: starts, resources_released: true };
+    equal(row?.parameter, parameter, 'Full matrix: parameter identity differs');
+    for (const [key, value] of Object.entries(expected)) equal(row?.[key], value, 'Full matrix: ' + parameter + ': ' + key + ' differs');
+  }
+  for (const [column, parameter] of fullParameters.entries()) verifyFullPerturbation(fullReplacements.get(parameter), column);
+  check(full?.negative_control?.id === 'full-matrix-undeclared-cli-effect' && full?.negative_control?.detected === true, 'Full matrix: negative control missing');
+  verifyFullPerturbation(full?.negative_control, 0, true);
+  const fullFeatureMatrix = features.map(row => features.map(column => {
+    const rows = fullFamilies.flatMap((feature, index) => feature === row ? [index] : []);
+    const columns = fullFamilies.flatMap((feature, index) => feature === column ? [index] : []);
+    return rows.length && columns.length ? Math.max(...rows.flatMap(rowIndex => columns.map(columnIndex => fullExpected[rowIndex][columnIndex]))) : null;
+  }));
+  equal(full?.feature_matrix, fullFeatureMatrix, 'Full matrix: feature-pair rollup differs');
   const findings = inventory(review?.findings, Object.keys(findingContracts), 'id', 'Ownership review');
   for (const [id, [classification, observation]] of Object.entries(findingContracts)) {
     const row = findings.get(id);
@@ -139,13 +187,13 @@ export function verifyEvidence({ substitution, review, architecture, features, r
   equal(architecture?.unresolved_reasons, reasons, 'Static ownership: reason counts do not reconcile');
   const verified = errors.length === 0;
   return { errors, summary: {
-    independence_status: verified ? 'partial-witnesses' : 'evidence-incomplete', universal_independence_demonstrated: false,
-    measured_parameters: verified ? parameterNames.length : null, participating_feature_families: verified ? new Set(familyNames).size : null,
-    witnessed_feature_families: verified ? [...coverage.values()].filter(row => row.status === 'witnessed').length : null,
-    unverified_feature_families: verified ? [...coverage.values()].filter(row => row.status === 'unverified').map(row => row.feature) : features,
-    measured_fr_dp_cells: verified ? parameterNames.length * requirementNames.length : null,
-    measured_feature_pairs: verified ? featureMatrix.flat().filter(value => value !== null).length : null,
-    unverified_feature_pairs: verified ? featureMatrix.flat().filter(value => value === null).length : null,
+    independence_status: verified ? 'full-family-witnesses' : 'evidence-incomplete', universal_independence_demonstrated: false,
+    measured_parameters: verified ? fullParameters.length : null, participating_feature_families: verified ? allFamilies.size : null,
+    witnessed_feature_families: verified ? allFamilies.size : null,
+    unverified_feature_families: verified ? features.filter(feature => !allFamilies.has(feature)) : features,
+    measured_fr_dp_cells: verified ? fullParameters.length * fullRequirements.length : null,
+    measured_feature_pairs: verified ? fullFeatureMatrix.flat().filter(value => value !== null).length : null,
+    unverified_feature_pairs: verified ? fullFeatureMatrix.flat().filter(value => value === null).length : null,
     reviewed_internal_cross_feature_writes: [...findings.values()].filter(row => row.classification === 'internal-cross-feature-write').length,
     reviewed_external_representation_candidates: [...findings.values()].filter(row => row.classification === 'external-representation-dependency').length,
     status_meaning: 'Passing checks establish complete matching evidence for the named witnesses, not universal architectural independence.',
