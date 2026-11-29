@@ -112,9 +112,9 @@ function ownershipfindings(observations, expected)
                 "The witness verifies a concrete owner, action and parameter tuple, an initialized handle owned by the CLI context, and complete command cleanup."],
             limitations=["The runtime witness covers public registration and disposal; it does not claim arbitrary future constructor extensions preserve these invariants."]),
         [(; cli..., id="command-owner-" * label, definition="alias!", root="cli", fields=["aliases"], operation, owner_feature="CLI",
-            classification="concrete-owner-boundary", evidence=["CommandSpec stores its owner in type parameter O; public registration constructs CommandSpec with O = CLI, and alias! reads that owner.",
-                "Reflection verifies the instantiated owner field is concrete CLI; alias registration and cleanup preserve the original command, and handle disposal removes it."],
-            limitations=["The witness verifies the concrete public registration path, not every possible downstream constructor extension."])
+            classification="concrete-owner-boundary", evidence=["CommandSpec stores its owner in type parameter O; public registration constructs CommandSpec with O = CLI, and alias! asserts CLI when binding the owner receiver.",
+                "Reflection verifies the instantiated owner field is concrete CLI; the typed alias! receiver governs alias dictionary mutations, registration and cleanup preserve the original command, and handle disposal removes it."],
+            limitations=["The inner constructor can specialize to other owner types; alias! requires CLI at the use boundary. This witness covers the concrete public CLI registration path, not arbitrary downstream constructor extensions."])
             for (label, operation) in (("assignment", "="), ("cleanup", "delete!"))]...,
         [(; yaml..., id="yaml-resolver-" * label, operation) for (label, operation) in (("filter", "filter!"), ("assignment", "="))]...,
         [(; websocket..., id="websocket-" * field, definition, fields=[field], operation="=")

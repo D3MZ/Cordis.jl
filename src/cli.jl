@@ -190,7 +190,7 @@ function registercommand!(cli::CLI, declaration::AbstractString, action=(argumen
 end
 
 function alias!(command::CommandSpec, name::AbstractString; hidden=false, arguments=Any[], options=Dict())
-    cli = command.owner
+    cli = command.owner::CLI
     effect(cli.ctx, () -> begin
         command.aliases[String(name)] = (hidden=hidden, arguments=arguments, options=options)
         startswith(name, '.') || (cli.aliases[String(name)] = command)

@@ -223,7 +223,7 @@ function _juliaimport(loader::Loader, name::AbstractString)
     loader.graph.resolution[String(name)] = path
     component
 end
-function importcomponent!(loader, name)
+function importcomponent!(loader::Loader, name)
     loaded = invokecallback(() -> applicable(loader.importer, loader, name) ? loader.importer(loader, name) : loader.importer(name))
     component = _modulecomponent(resolvecompletion(loaded))
     loader.cache[String(name)] = component
@@ -258,9 +258,9 @@ end
 entries(loader::Loader) = appendentries!(Entry[], loader, loader.roots)
 _entrylist(loader, parent::Nothing) = loader.roots
 _entrylist(loader, parent) = entry(loader, parent).children
-_syncgroup!(loader, ::Nothing) = nothing
-function _syncgroup!(loader, parent)
-    group = entry(loader, parent)
+_syncgroup!(loader::Loader, ::Nothing) = nothing
+function _syncgroup!(loader::Loader, parent)
+    group = entry(loader, parent)::Entry
     data = Any[_entrydict(loader.store[id].spec) for id in group.children if haskey(loader.store, id)]
     group.spec = _mergespec(group.spec, Dict("config" => data))
     isnothing(group.inner) || acknowledgeconfig!(group.inner, data)
@@ -359,7 +359,7 @@ function includeorigin(item)
         location=path -> sourcelocation(item, path),
         expression=(path, text, offset) -> expressionlocation(item, path, text, offset))
 end
-function includecomponent(item)
+function includecomponent(item::Entry)
     Component(; name="include") do ctx, raw
         configuration = includeconfiguration(raw)
         owner = item.owner
@@ -371,13 +371,13 @@ function includecomponent(item)
         () -> close(source)
     end
 end
-function saveentryconfig!(item, raw)
+function saveentryconfig!(item::Entry, raw)
     legacy = _entrydict(item.spec)
     item.spec = _mergespec(item.spec, Dict("config" => raw))
     _syncgroup!(item.owner, item.parent)
     _recordchange!(item.owner, item; before=legacy, origin=:component)
 end
-function entrydisposed!(item, fiber)
+function entrydisposed!(item::Entry, fiber)
     owner = lifecycle(contextfiber(item.ctx))
     spontaneous = item.registered && !item.disposing && owner.uid !== nothing && owner.state !== :unloading && fiber === item.inner
     if spontaneous
@@ -388,7 +388,7 @@ function entrydisposed!(item, fiber)
     end
 end
 entryenabled(item) = item.spec.group || !(item.verdict || _parentblocked(item.owner, item))
-Base.@nospecializeinfer function _startinner!(loader, item, context, component)
+Base.@nospecializeinfer function _startinner!(loader::Loader, item::Entry, context::Context, component)
     Base.@nospecialize component
     if item.registered
         item.verdict = Bool(_interpolate(item.spec.disabled, context))
@@ -403,11 +403,11 @@ Base.@nospecializeinfer function _startinner!(loader, item, context, component)
     item.inner
 end
 entrycurrent(item, epoch) = item.registered && item.epoch == epoch
-function entryfailure!(loader, item, error)
+function entryfailure!(loader::Loader, item::Entry, error)
     item.error, item.verdict = error, true
     push!(loader.errors, error)
 end
-Base.@nospecializeinfer function outercomponent(item, component, injections)
+Base.@nospecializeinfer function outercomponent(item::Entry, component, injections)
     Base.@nospecialize component
     Component(; name="loader:outer", inject=injections) do ctx, _
         if item.registered
@@ -417,7 +417,7 @@ Base.@nospecializeinfer function outercomponent(item, component, injections)
         end
     end
 end
-function activateentry!(item, epoch)
+function activateentry!(item::Entry, epoch)
     name = item.spec.name
     component = item.spec.group ? :group : name in ("include", "@cordisjs/include") ? :include : loadcomponent!(item.owner, name)
     if entrycurrent(item, epoch) && isequal(name, item.spec.name)
@@ -436,7 +436,7 @@ function initializeentry!(item, epoch)
     enabled = item.spec.group || item.spec.disabled !== true && !_parentblocked(item.owner, item)
     entrycurrent(item, epoch) && enabled && activateentry!(item, epoch)
 end
-function _scheduleentry!(loader, item)
+function _scheduleentry!(loader::Loader, item::Entry)
     previous = item.task
     item.epoch += 1
     epoch = item.epoch
@@ -474,7 +474,7 @@ function entryupdateplan(item, previous, following)
     pending = !isnothing(item.task) && !istaskdone(item.task)
     (; rebuild=rebuilding || !entrylive(item.inner) || pending, configure=!isequal(previous.config, following.config) || following.group)
 end
-function reconfigureentry!(item, plan)
+function reconfigureentry!(item::Entry, plan)
     evaluation = isnothing(item.outer) ? item.ctx : contextof(item.outer)
     try
         item.verdict = Bool(_interpolate(item.spec.disabled, evaluation))
@@ -491,7 +491,7 @@ function reconfigureentry!(item, plan)
     end
 end
 function updateentry!(loader::Loader, id::AbstractString, changes; origin=:runtime)
-    item = entry(loader, id)
+    item = entry(loader, id)::Entry
     previous = item.spec
     following = changes isa EntrySpec ? changes : _mergespec(previous, changes)
     following.id == previous.id || throw(ArgumentError("changing an entry ID requires remove/create"))
@@ -504,8 +504,8 @@ function updateentry!(loader::Loader, id::AbstractString, changes; origin=:runti
 end
 
 function removeentry!(loader::Loader, id::AbstractString; origin=:runtime)
-    item = entry(loader,id)
-    loader=item.owner
+    item = entry(loader,id)::Entry
+    loader=item.owner::Loader
     item.registered = false
     item.epoch += 1
     foreach(child -> haskey(loader.store,child) && removeentry!(loader,child;origin=:source),copy(item.children))
@@ -548,8 +548,9 @@ function reconcile!(loader::Loader, specifications; parent=nothing, origin=:sour
     loader
 end
 loadentries!(loader::Loader, specifications) = reconcile!(loader, specifications)
-function transferentries!(source, target, members)
-    for item in members
+function transferentries!(source::Loader, target::Loader, members::Vector{Entry})
+    for member in members
+        item = member::Entry
         delete!(source.store, item.spec.id)
         target.store[item.spec.id] = item
         item.owner = target
@@ -558,7 +559,7 @@ function transferentries!(source, target, members)
         end
     end
 end
-function movelifecycle!(item)
+function movelifecycle!(item::Entry)
     if _parentblocked(item.owner, item) && !item.spec.group
         item.task = runtask(() -> _disposeentry!(item))
     elseif isnothing(item.inner)
@@ -566,7 +567,7 @@ function movelifecycle!(item)
     end
 end
 function moveentry!(loader::Loader, id::AbstractString, parent; position=typemax(Int), target=loader, origin=:runtime)
-    item = entry(loader, id)
+    item = entry(loader, id)::Entry
     source = item.owner
     previousparent, previous = item.parent, _entrydict(item.spec)
     ancestors = ancestorentries(target, parent)
@@ -605,7 +606,7 @@ function pendingloadertasks(loader)
     end
     unique!(filter!(operation -> operation !== current_task(), pending))
 end
-function settleloadertask!(loader, task)
+function settleloadertask!(loader::Loader, task)
     try
         wait(task)
     catch error
@@ -686,7 +687,7 @@ function preparemodule!(loader::Loader, request)
         GenerationFailure(error)
     end
 end
-function restoregeneration!(loader, previous, cache, root)
+function restoregeneration!(loader::Loader, previous::ModuleGraph, cache, root)
     graph = loader.graph
     fresh = setdiff(moduleclosure(graph, (root,)), keys(previous.edges))
     foreach(path -> delete!(graph.edges, path), fresh)
@@ -705,7 +706,7 @@ function restoregeneration!(loader, previous, cache, root)
         end
     end
 end
-function commitgeneration!(loader, snapshot, replacement::ModuleReplacement)
+function commitgeneration!(loader::Loader, snapshot::ModuleSnapshot, replacement::ModuleReplacement)
     previous, root, following = snapshot.graph, replacement.root, replacement.component
     fibers = replace!(loader.ctx, previous.components[root], following)
     followingpath = get(loader.graph.resolution, replacement.request, root)
@@ -716,7 +717,9 @@ function commitgeneration!(loader, snapshot, replacement::ModuleReplacement)
         end
     end
     if followingpath != root
-        foreach(field -> delete!(getfield(loader.graph, field), root), (:generations, :components, :edges))
+        delete!(loader.graph.generations, root)
+        delete!(loader.graph.components, root)
+        delete!(loader.graph.edges, root)
     end
     fibers
 end

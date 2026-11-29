@@ -174,12 +174,12 @@ servicefilter(context::Context,name) = let key=string(name)
 end
 definitioncontext(context) = something(context.definition,context)
 function isolate(context::Context,name,label::Realm=Realm(name))
-    scope = derive(context)
+    scope = derive(context)::Context
     scope.realms[string(name)] = label
     scope
 end
 function intercept(context::Context,name,value)
-    scope = derive(context)
+    scope = derive(context)::Context
     scope.interceptions[string(name)] = value
     scope
 end
@@ -255,19 +255,19 @@ rawservice(context::Context,name;strict=true) = service(context,name;strict,mana
 providedbinding(::Nothing,name) = throw(CordisError(:MISSING_PROVIDE,"cannot set property \"$name\" without provide"))
 providedbinding(binding::Binding,name) = binding
 function setservice!(context::Context,name,value)
-    binding = providedbinding(resolvebinding(context,name;strict=false),name)
+    binding = providedbinding(resolvebinding(context,name;strict=false),name)::Binding
     binding.ctx.fiber === context.fiber || throw(CordisError(:FOREIGN_PROVIDE,"cannot set property \"$name\" in multiple fibers"))
     binding.value = value
 end
 
-function declareservice!(context,key)
+function declareservice!(context::Context,key)
     property = get(context.runtime.properties,key,nothing)
     property === nothing || property === :service || throw(ArgumentError("property $key is already an accessor"))
     context.runtime.properties[key] = :service
     get!(() -> Realm(key),rootcontext(context).realms,key)
     nothing
 end
-function newbinding!(context,key,value,check)
+function newbinding!(context::Context,key,value,check)
     realm = _realm(context,key)
     !haskey(context.runtime.bindings,realm) || throw(ArgumentError("service $key has already been registered"))
     context.runtime.bindingcounter += 1
@@ -275,11 +275,11 @@ function newbinding!(context,key,value,check)
     notify(drained)
     Binding(context.runtime.bindingcounter,key,context,value,check,realm,Base.IdSet{Any}(),drained,false)
 end
-function publishbinding!(context,key,value,check)
+function publishbinding!(context::Context,key,value,check)
     declareservice!(context,key)
-    binding = newbinding!(context,key,value,check)
+    binding = newbinding!(context,key,value,check)::Binding
     context.runtime.bindings[binding.realm] = binding
-    push!(context.fiber.provisions,binding)
+    push!((context.fiber::Fiber).provisions,binding)
     isactivated(contextfiber(context)) && notify!(context,(key,))
     binding
 end
@@ -287,35 +287,35 @@ ispublished(binding) = get(binding.ctx.runtime.bindings,binding.realm,nothing) =
 iscommitted(fiber) = fiber.iscommitted
 awaitdependents(binding) = wait(binding.drained)
 awaitprovisions(fiber) = foreach(awaitdependents,copy(fiber.provisions))
-function releasedependency!(binding,fiber)
+function releasedependency!(binding::Binding,fiber)
     delete!(binding.dependents,fiber)
     isempty(binding.dependents) && notify(binding.drained)
     nothing
 end
-function acquiredependency!(binding,fiber)
+function acquiredependency!(binding::Binding,fiber)
     reset(binding.drained)
     push!(binding.dependents,fiber)
     nothing
 end
-function commitdependencies!(fiber)
+function commitdependencies!(fiber::Fiber)
     merge!(empty!(fiber.committed),fiber.candidate)
     fiber.iscommitted = true
     foreach(binding -> binding.ctx.fiber === fiber || acquiredependency!(binding,fiber),values(fiber.committed))
     nothing
 end
-function releasedependencies!(fiber)
+function releasedependencies!(fiber::Fiber)
     foreach(binding -> releasedependency!(binding,fiber),values(fiber.committed))
     empty!(fiber.committed)
     fiber.iscommitted = false
     nothing
 end
 availabilitychanged!(fiber) = foreach(binding -> notifyrealm!(fiber.ctx,binding.name,binding.realm),Iterators.filter(ispublished,fiber.provisions))
-function releasebinding!(binding)
+function releasebinding!(binding::Binding)
     awaitdependents(binding)
-    filter!(other -> other !== binding,binding.ctx.fiber.provisions)
+    filter!(other -> other !== binding,(binding.ctx.fiber::Fiber).provisions)
     nothing
 end
-function withdrawbinding!(binding)
+function withdrawbinding!(binding::Binding)
     binding.withdrawn = true
     ispublished(binding) && delete!(binding.ctx.runtime.bindings,binding.realm)
     notifyrealm!(binding.ctx,binding.name,binding.realm)
@@ -473,9 +473,9 @@ Base.@nospecializeinfer function _component(context::Context,@nospecialize(value
     componentalias(get(aliases,getfield(component,:callback),nothing),aliases,component)
 end
 Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!(() -> Implementation(component,Fiber[]),runtime.implementations,getfield(component,:callback))::Implementation{Fiber}
-function newfiber!(context,implementation,requirements,config,onconfig,ondispose,transform)
+function newfiber!(context::Context,implementation::Implementation{Fiber},requirements,config,onconfig,ondispose,transform)
     context.runtime.counter += 1
-    child = derive(context)
+    child = derive(context)::Context
     fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,UInt64(0),nothing,nothing,Dict{String,Binding}(),Dict{String,Binding}(),false,Binding[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
     child.fiber = fiber
     push!(implementation.fibers,fiber)
@@ -490,7 +490,7 @@ function releasecomponent!(fiber::Fiber)
     emit(fiber.ctx,"internal/plugin",fiber)
     disposecallback(fiber.ondispose,fiber)
     unindexfiber!(fiber)
-    filter!(other -> other !== fiber,fiber.runtime.fibers)
+    filter!(other -> other !== fiber,(fiber.runtime::Implementation{Fiber}).fibers)
     isempty(fiber.runtime.fibers) && delete!(fiber.ctx.runtime.implementations,getfield(fiber.component,:callback))
     leak(fiber.parent,fiber.ownerhandle)
     nothing
@@ -598,7 +598,7 @@ resolveconfig(fiber::Fiber,config) = invokecallback(_resolved_atworld,fiber,conf
 
 implementationfibers(::Nothing) = Fiber[]
 implementationfibers(implementation::Implementation) = copy(implementation.fibers)
-Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(previous::Component),@nospecialize(following::Component))
+Base.@nospecializeinfer function redirectimplementation!(runtime::Runtime,@nospecialize(previous::Component),@nospecialize(following::Component))
     delete!(runtime.aliases,getfield(following,:callback))
     if getfield(previous,:callback) !== getfield(following,:callback)
         delete!(runtime.implementations,getfield(previous,:callback))
@@ -606,16 +606,16 @@ Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(p
     end
     nothing
 end
-function assignimplementation!(fiber,target)
+function assignimplementation!(fiber::Fiber,target::Implementation{Fiber})
     if fiber.runtime !== target
-        filter!(other -> other !== fiber,fiber.runtime.fibers)
+        filter!(other -> other !== fiber,(fiber.runtime::Implementation{Fiber}).fibers)
         push!(target.fibers,fiber)
     end
     fiber.runtime = target
     fiber.component = target.component
     nothing
 end
-function replacefiber!(context,fiber,target,requirements)
+function replacefiber!(context::Context,fiber::Fiber,target::Implementation{Fiber},requirements)
     unindexfiber!(fiber)
     assignimplementation!(fiber,target)
     fiber.inject = copy(requirements)
@@ -664,14 +664,14 @@ function detachscopeowner!(owner::Fiber)
     leak(owner.parent,owner.ownerhandle)
     nothing
 end
-function rebindscope!(context,parent,owner)
+function rebindscope!(context::Context,parent::Context,owner)
     liveowner(owner) && detachscopeowner!(owner)
     context.parent,context.fiber = parent,contextfiber(parent)
     liveowner(owner) && transfer!(owner,context)
     nothing
 end
-applyinterceptions!(context,::Missing) = nothing
-function applyinterceptions!(context,entries::Tuple)
+applyinterceptions!(context::Context,::Missing) = nothing
+function applyinterceptions!(context::Context,entries::Tuple)
     empty!(context.interceptions)
     foreach(pair -> setindex!(context.interceptions,last(pair),first(pair)),entries)
     nothing
@@ -687,8 +687,8 @@ function scopeassignments(context,parent,entries)
     names = keys(context.realms) ∪ keys(requested)
     [name => requestedrealm(get(requested,name,nothing),parent,name) for name in names]
 end
-applyrealms!(context,change,::Missing) = nothing
-function applyrealms!(context,change,entries::Tuple)
+applyrealms!(context::Context,change::ScopeChange,::Missing) = nothing
+function applyrealms!(context::Context,change::ScopeChange,entries::Tuple)
     assignments = scopeassignments(context,change.parent,entries)
     for (name,realm) in assignments
         liveowner(change.provider) && remap!(contextof(change.provider),name,realm)
@@ -709,7 +709,7 @@ acknowledgeconfig!(fiber::Fiber,config) = (fiber.config = config; fiber)
 acknowledgeconfig!(::Nothing,config) = nothing
 movablebinding(::Nothing,context,realm) = false
 movablebinding(binding::Binding,context,realm) = binding.ctx.fiber === context.fiber && !haskey(context.runtime.bindings,realm)
-function movebinding!(binding,context,key,previous,realm)
+function movebinding!(binding::Binding,context::Context,key,previous,realm)
     delete!(context.runtime.bindings,previous)
     context.runtime.bindings[realm] = binding
     binding.realm = realm

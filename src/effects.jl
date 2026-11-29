@@ -55,8 +55,8 @@ end
 struct EffectCollector
     handle::EffectHandle
 end
-collectchild!(handle,child) = nothing
-collectchild!(handle,child::EffectHandle) = push!(handle.children,child)
+collectchild!(handle::EffectHandle,child) = nothing
+collectchild!(handle::EffectHandle,child::EffectHandle) = push!(handle.children,child)
 function (collector::EffectCollector)(inverse)
     handle = collector.handle
     push!(handle.inverses,inverse)
@@ -172,7 +172,7 @@ function _runinverses(inverses)
     resumeinverses(iterate(pending),pending)
 end
 
-function acquireeffect!(handle,acquire)
+function acquireeffect!(handle::EffectHandle,acquire)
     try
         handle.setup = _consume(invokecallback(acquire),EffectCollector(handle),() -> handle.active)
     catch
@@ -183,14 +183,14 @@ function acquireeffect!(handle,acquire)
     end
     nothing
 end
-function rollbackeffect!(handle)
+function rollbackeffect!(handle::EffectHandle)
     resolvecompletion(_runinverses(Iterators.reverse(handle.inverses)))
     empty!(handle.inverses)
     leak(handle.owner,handle)
     nothing
 end
-supervisesetup!(handle,::Nothing) = nothing
-function supervisesetup!(handle,setup::Task)
+supervisesetup!(handle::EffectHandle,::Nothing) = nothing
+function supervisesetup!(handle::EffectHandle,setup::Task)
     runtask() do
         try
             fetch(setup)
@@ -204,7 +204,7 @@ end
 function effect(handle::EffectHandle,acquire)
     assertactive(handle.owner)
     acquireeffect!(handle,acquire)
-    handle.active && push!(handle.owner.fiber.effects,handle)
+    handle.active && push!((handle.owner.fiber::Fiber).effects,handle)
     handle.setup = supervisesetup!(handle,handle.setup)
     handle.active || (handle.cleanup = finishacquisition!(handle,handle.cleanup))
     handle
@@ -213,7 +213,7 @@ effect(context::Context,acquire;label="anonymous") = effect(EffectHandle(context
 effect(acquire,context::Context;kwargs...) = effect(context,acquire;kwargs...)
 effect(acquire,handle::EffectHandle) = effect(handle,acquire)
 
-function effectcleanup!(handle)
+function effectcleanup!(handle::EffectHandle)
     inverses = handle.inverses
     handle.inverses = empty(inverses)
     _runinverses(Iterators.reverse(inverses))
@@ -305,7 +305,7 @@ completionaction(state::LifecycleState) = ifelse(state.current,PublishEpoch(),li
 
 initializefiber(fiber,::Nothing) = nothing
 Base.@nospecializeinfer initializefiber(fiber,@nospecialize(component)) = initialize(component,fiber.ctx,resolveconfig(fiber,fiber.config))
-function initializeepoch!(fiber)
+function initializeepoch!(fiber::Fiber)
     episode = fiber.epoch
     try
         yield()
@@ -343,7 +343,7 @@ settlelifecycle!(::DisposedFiber,fiber) = _state!(fiber,:disposed)
 settlelifecycle!(::FailedFiber,fiber) = _state!(fiber,:failed)
 settlelifecycle!(::PendingFiber,fiber) = _state!(fiber,:pending)
 issettled(action) = action isa Union{RetainFiber,SettleFiber}
-function runlifecycle!(fiber)
+function runlifecycle!(fiber::Fiber)
     action = initialaction(LifecycleState(fiber))
     while !issettled(action)
         action = lifecycleexecute!(action,fiber)
@@ -353,7 +353,7 @@ function runlifecycle!(fiber)
 end
 preparelifecycle!(::LoadEpoch,fiber) = _prepareload!(fiber)
 preparelifecycle!(::UnloadEpoch,fiber) = _state!(fiber,:unloading)
-function launchlifecycle!(action::Union{LoadEpoch,UnloadEpoch},fiber)
+function launchlifecycle!(action::Union{LoadEpoch,UnloadEpoch},fiber::Fiber)
     task = Task(() -> runlifecycle!(fiber))
     previous = fiber.task
     fiber.task = task
@@ -384,7 +384,7 @@ function _state!(fiber::Fiber,state::Symbol)
     end
     nothing
 end
-function requestepoch!(fiber,target)
+function requestepoch!(fiber::Fiber,target)
     if !isequal(target,fiber.target)
         fiber.target = target
         _drive!(fiber)
@@ -414,7 +414,7 @@ function Base.wait(fiber::Fiber)
     fiber
 end
 Base.fetch(fiber::Fiber) = wait(fiber)
-function retirefiber!(fiber)
+function retirefiber!(fiber::Fiber)
     fiber.uid = nothing
     releasecomponent!(fiber)
     fiber.target = nothing
@@ -433,11 +433,11 @@ function disposecompletion(fiber::Fiber)
 end
 Base.close(value::Union{Context,Fiber,EffectHandle}) = dispose(value)
 
-function restartfiber!(fiber,::Nothing)
+function restartfiber!(fiber::Fiber,::Nothing)
     fiber.target = (fiber.revision,)
     _drive!(fiber)
 end
-restartfiber!(fiber,component) = reconcile!(fiber)
+restartfiber!(fiber::Fiber,component) = reconcile!(fiber)
 function restart(fiber::Fiber)
     assertactive(fiber)
     fiber.revision += 1

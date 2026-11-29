@@ -89,7 +89,7 @@ function drainwrites!(source)
         pending && yield()
     end
 end
-function _queuewrite!(source)
+function _queuewrite!(source::IncludeSource)
     available = isnothing(source.writer) || istaskdone(source.writer)
     !source.stopped && available && (source.writer = runtask(() -> drainwrites!(source)))
     nothing
@@ -106,7 +106,7 @@ function journalchange(change)
         JournalRecord(:upsert, isnothing(change.before), parent, change.position, changes)
     end
 end
-function _includecommit!(source, change)
+function _includecommit!(source::IncludeSource, change)
     if change.origin !== :source
         push!(source.journal, change.id => journalchange(change))
         _queuewrite!(source)
@@ -120,7 +120,7 @@ struct AnonymousEntries
     following::Dict{String,Any}
     counter::Base.RefValue{Int}
 end
-function anonymousentry!(state, options, parent)
+function anonymousentry!(state::AnonymousEntries, options, parent)
     raw = deepcopy(options)
     candidate = findfirst(info -> info.parent == parent && info.id ∉ state.used && isequal(info.options, raw), state.candidates)
     allocation = isnothing(candidate) ? freshentryid(state.counter[], state.reserved, "anonymous-") : (id=candidate, counter=state.counter[])
@@ -202,7 +202,7 @@ function nodelocation(source, text, node)
     last = max(first, prevind(text, nextind(text, 0, Int(finish.index))))
     SourceLocation(source.path, Int(start.line), Int(start.column) + 1, first, last)
 end
-function locatenode!(source, text, node, path=(), anchor=node)
+function locatenode!(source::IncludeSource, text, node, path=(), anchor=node)
     source.nodes[path] = node
     source.locations[path] = nodelocation(source, text, node isa YAML.ScalarNode ? node : anchor)
     locatenodechildren!(source, text, node, path)
@@ -215,7 +215,7 @@ function locatenodechildren!(source, text, node::YAML.MappingNode, path)
     foreach(pair -> locatenode!(source, text, last(pair), (path..., first(pair).value), first(pair)), node.value)
 end
 
-function _sourcelocations!(source, text, data)
+function _sourcelocations!(source::IncludeSource, text, data)
     empty!(source.locations)
     empty!(source.nodes)
     configformat(source.path) === :toml || locatenode!(source, text, _yaml_document(text))
@@ -322,7 +322,7 @@ function expressionlocation(source::IncludeSource, path, expression::AbstractStr
     node isa YAML.ScalarNode && node.value == expression ? scalarexpressionlocation(source, keys, expression, offset, node) : sourcelocation(source, keys)
 end
 
-function _applysource!(source)
+function _applysource!(source::IncludeSource)
     lock(source.mutex) do
         if !source.stopped
             overlay = applyoverlay(source.snapshot, source.patches)
@@ -352,7 +352,7 @@ function configboundary(operation, stage, path)
 end
 sourcefailure(status, error, constructor) = constructor(error)
 sourcefailure(::SourceReadFailure, error, ::Type{SourceWriteFailure}) = SourceReadFailure(error)
-function sourceboundary!(operation, source, constructor=SourceWriteFailure)
+function sourceboundary!(operation, source::IncludeSource, constructor=SourceWriteFailure)
     try
         operation()
     catch error
@@ -372,7 +372,7 @@ function readsource!(source)
     configboundary(() -> _stableids!(data, source.snapshot; anonymous=source.anonymous), :validate, source.path)
     (; text, data)
 end
-function acceptsource!(source, document)
+function acceptsource!(source::IncludeSource, document)
     rebasejournal!(source.journal, source.snapshot, document.data; patches=source.patches)
     source.snapshot, source.text = document.data, document.text
     source.status = SourceReady()
@@ -392,7 +392,7 @@ function sourcepublication(source)
     text = isequal(routed.data, source.snapshot) ? source.text : _configtext(source.path, routed.data)
     (; data=routed.data, patches=routed.patches, text, changedpatches=!isequal(source.patches, routed.patches))
 end
-function publishsource!(source)
+function publishsource!(source::IncludeSource)
     publication = sourcepublication(source)
     publication.text == source.text || atomicwrite(source.path, publication.text; expected=source.text)
     source.snapshot, source.text, source.patches = publication.data, publication.text, publication.patches
