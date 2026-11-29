@@ -1,4 +1,4 @@
-public OwnedRead, RangeRead, readall, materializebytes
+public OwnedRead, RangeRead, readall, materializebytes, readstreambytes!
 
 const _EMPTY_OWNED_BYTES = UInt8[]
 

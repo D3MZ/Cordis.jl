@@ -647,7 +647,7 @@ function expressionlocation(item::Entry, path, expression::AbstractString, offse
     isnothing(source) ? nothing : expressionlocation(source, item.spec.id, path, expression, offset)
 end
 
-public ModuleSnapshot, ModuleReplacement, GenerationAttempt, modulesnapshot, preparemodule!,
+public ModuleSnapshot, ModuleReplacement, GenerationAttempt, GenerationFailure, modulesnapshot, preparemodule!,
        loadcomponent!, restoremodules!, commitmodules!, containsmodulepath, modulepathchanged
 
 struct ModuleSnapshot
