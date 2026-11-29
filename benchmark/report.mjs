@@ -245,12 +245,13 @@ for (const [filename, contents] of diagrams) await persist(resolve(resultsRoot, 
 
 const cell = value => String(value ?? 'unavailable').replaceAll('|', '\\|').replace(/[\r\n]+/g, ' ');
 const number = value => Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: 0 }) : '—';
+const milliseconds = value => Number.isFinite(value) ? (value / 1e6).toLocaleString('en-US', { maximumSignificantDigits: 3 }) : '—';
 const ratio = value => positive(value) ? value.toLocaleString('en-US', { maximumSignificantDigits: 3 }) + '×' : '—';
 const repository = process.env.GITHUB_REPOSITORY ?? 'D3MZ/Cordis.jl';
 const sourceLink = /^[a-f0-9]{40}$/.test(sourceRevision)
   ? '[' + sourceRevision.slice(0, 12) + '](https://github.com/' + repository + '/commit/' + sourceRevision + ')' : cell(sourceRevision);
 const rowsText = rows.map(row => '| ' + [
-  row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
+  row.id, cell(row.contract), milliseconds(row.julia_timing?.median_ns), milliseconds(row.cordis_timing?.median_ns),
   ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples),
 ].join(' | ') + ' |');
 const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'partial-witnesses' ? 'partial evidence' : 'evidence incomplete';
@@ -264,7 +265,7 @@ const readme = [
   '### Structural dependencies and state ownership (DSM)', '',
   '![Structural dependencies and state ownership](benchmark/results/architecture.svg)', '',
   '## Performance', '',
-  '| ID | Measured operation | Cordis.jl median (ns) | Cordis median (ns) | Cordis / Cordis.jl | Julia bytes | Julia allocations | Samples (Julia / Cordis) |',
+  '| ID | Measured operation | Cordis.jl median (ms) | Cordis median (ms) | Speedup | Julia bytes | Julia allocations | Samples (Julia / Cordis) |',
   '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |',
   ...rowsText, '',
 ].join('\n');
