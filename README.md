@@ -1,69 +1,22 @@
 # Benchmarks
 
-Source [be0bbf4489a1](https://github.com/D3MZ/Cordis.jl/commit/be0bbf4489a14111f8ccb5feb72313f26d36611e) · [upstream Cordis 4.0.0-rc.14](https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c) · 180/180 matching observations · [run](https://github.com/D3MZ/Cordis.jl/actions/runs/46277282471)
+Source [be0bbf4489a1](https://github.com/D3MZ/Cordis.jl/commit/be0bbf4489a14111f8ccb5feb72313f26d36611e) · [upstream Cordis 4.0.0-rc.14](https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c) · 180/180 matching observations · [run](https://github.com/D3MZ/Cordis.jl/actions/runs/46277282471) · [Raw results](benchmark/results/latest.json)
 
 1.13.4 / Node v24.22.3 · AMD EPYC 7763 64-Core Processor · one execution thread · GC enabled.
 
-Median ns per complete operation, including acquisition, cleanup, child-process startup, fresh-module compilation, and requested waits. Parent benchmark startup and warmup are excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia parent process; Node and child-process allocations are unavailable. Samples = Julia / Cordis; the Julia time budget extends to collect at least 5 observations.
+## Axiomatic checks — partial evidence (13/30 feature families)
 
-## Axiomatic checks
+### Functional independence (FR–DP)
 
-Evidence validation: **passed**. Architectural independence: **partial-witnesses**. Passing checks validate the listed observations; they do not certify independence across every feature.
+![Functional independence and feature coverage](benchmark/results/substitution.svg)
 
-The original five-parameter matrix is preserved. The extended suite exercises 12 parameters in one composed fixture, with 144 before/after FR–DP comparisons and a deliberately coupled negative control. A separate equal-contract memory-to-local provider swap checks read, byte slice, write, directory listing, sibling observations, identities and cleanup. These are finite witnesses in 13/30 feature families.
+### Structural dependencies and state ownership (DSM)
 
-![Feature substitution coverage](benchmark/results/substitution.svg)
+![Structural dependencies and state ownership](benchmark/results/architecture.svg)
 
-Matrix cells: **1** = observed change; **0** = measured unchanged; **?** / JSON `null` = unverified. The raw parameter matrix retains the declared service-to-consumer effect. The feature rollup takes the maximum over participating contracts and cannot show that same-family edge; provider substitution remains a separate witness. Configuration/input changes do not substitute entire library modules. The source dependency matrix is a separate structural measurement.
+## Performance
 
-![Measured FR–DP responses](benchmark/results/axioms.svg)
-
-![Source ownership and dependencies](benchmark/results/architecture.svg)
-
-Source inspection covers 43 files and 30 features: 400 syntactic mutation candidates, 179 resolved as owned, 0 resolved as foreign, and 221 unresolved. Constructors, stable local aliases and declared field types supply receiver evidence; unknown calls, rebinding, dynamic owners, overloaded properties and ambiguous mutator dispatch limit the analysis. Candidate counts include a reviewed `replace!` false positive and do not count every runtime mutation.
-
-**Reviewed coupling:** the native HTTP client path writes `HTTPResponse.config`, owned by HTTP messages. This remains a conservative static unknown and is demonstrated separately by object/config identity observations. Include source depends on `YAML.Resolver.implicit_resolvers`; the pinned dependency creates separate resolver tables. The WebSocket adapter depends on HTTP close-state fields and internal helpers; its review uses source and type reflection, not a replacement or close-handshake test. None of these dependencies is reclassified as independent to make the report pass.
-
-`registercommand!` now resolves its constructed `CommandSpec` before `command.handle` is assigned. The public alias registration/cleanup witness succeeds, while `alias!` retains its `CommandSpec.owner::Any` boundary as statically unresolved. Each candidate has a resolution reason and evidence trace in the [raw report](benchmark/results/latest.json).
-
-| Feature family | Static owned | Static foreign | Unresolved: prior → current | Direct behavioral witnesses |
-| --- | ---: | ---: | ---: | --- |
-| Text | 0 | 0 | 0 → 0 | unverified |
-| Project metadata | 0 | 0 | 0 → 0 | unverified |
-| Context and services | 11 | 0 | 39 → 37 | matrix:service, matrix:consumer |
-| Lifecycle | 11 | 0 | 19 → 18 | matrix:lifecycle |
-| Events | 5 | 0 | 1 → 1 | matrix:events |
-| Logging | 4 | 0 | 8 → 7 | matrix:logging |
-| Timers | 11 | 0 | 12 → 6 | matrix:timers |
-| Environment | 0 | 0 | 0 → 0 | matrix:environment |
-| Filesystem | 15 | 0 | 19 → 18 | filesystem-provider-substitution |
-| Local provider | 5 | 0 | 2 → 2 | filesystem-provider-substitution |
-| Memory provider | 9 | 0 | 7 → 6 | matrix:memory, filesystem-provider-substitution |
-| File watching | 11 | 0 | 15 → 9 | unverified |
-| Glob matching | 0 | 0 | 0 → 0 | unverified |
-| Atomic publication | 0 | 0 | 0 → 0 | unverified |
-| Loader | 16 | 0 | 39 → 42 | matrix:loader |
-| Configuration journal | 8 | 0 | 15 → 14 | matrix:journal |
-| Include source | 3 | 0 | 25 → 24 | matrix:include |
-| Hot replacement | 4 | 0 | 9 → 8 | unverified |
-| CLI | 20 | 0 | 3 → 2 | matrix:cli |
-| Supervision | 8 | 0 | 6 → 5 | unverified |
-| Packages | 2 | 0 | 4 → 3 | unverified |
-| HTTP messages | 1 | 0 | 0 → 0 | unverified |
-| HTTP client | 8 | 0 | 3 → 2 | unverified |
-| WebSockets | 0 | 0 | 2 → 2 | unverified |
-| SOCKS | 1 | 0 | 0 → 0 | unverified |
-| HTTP server | 13 | 0 | 14 → 9 | unverified |
-| Proxy | 0 | 0 | 0 → 0 | unverified |
-| SSE | 5 | 0 | 6 → 6 | unverified |
-| MIME | 8 | 0 | 0 → 0 | unverified |
-| Static files | 0 | 0 | 0 → 0 | unverified |
-
-Unverified families: Text, Project metadata, File watching, Glob matching, Atomic publication, Hot replacement, Supervision, Packages, HTTP messages, HTTP client, WebSockets, SOCKS, HTTP server, Proxy, SSE, MIME, Static files. A witnessed family still has untested operations, inputs and consumers. Field-owner overrides, reviewed external representation dependencies and the original audit categories remain explicit in the raw evidence.
-
-## All features
-
-| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Samples | Status |
+| ID | Measured operation | Cordis.jl median (ns) | Cordis median (ns) | Cordis / Cordis.jl | Julia bytes | Julia allocations | Samples (Julia / Cordis) | Status |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | C01 | Function, constructor, and object-with-apply component forms | 31,484 | 850,769 | 27× | 13,568 | 262 | 1,000 / 158 | ok |
 | C02 | Multiple fibers of one implementation; unique instance identity | 21,510 | 728,372 | 33.9× | 10,096 | 183 | 1,000 / 183 | ok |
@@ -245,8 +198,3 @@ Unverified families: Text, Project metadata, File watching, Glob matching, Atomi
 | P09 | Existing-target handling, overwrite selection, optional Git/install/start; `--yes` skips install/start; production mode drops dev/workspace declarations | 747,639,716 | 253,767,429 | 0.339× | 3,018,928 | 2,057 | 5 / 30 | ok |
 | P10 | Conditional pinned-Yarn preparation and cached-tool bootstrap | 3,957 | 1,843,262 | 466× | 2,608 | 58 | 1,000 / 81 | ok |
 | P11 | Download, registry, archive, descriptor and installation diagnostics | 1,154,085,336 | 248,988,422 | 0.216× | 6,841,696 | 2,530 | 5 / 30 | ok |
-
-C08: successful predicate evaluation changing from false to true; implementation policy differences are retained in the raw evidence.
-E19: successful ordered cleanup of a two-inverse group and an independent sibling; implementation policy differences are retained in the raw evidence.
-V08: one continuation invocation per listener; implementation policy differences are retained in the raw evidence.
-F16: uncontended atomic publication and stream-failure cleanup; implementation policy differences are retained in the raw evidence.

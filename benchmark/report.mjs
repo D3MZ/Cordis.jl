@@ -253,37 +253,20 @@ const rowsText = rows.map(row => '| ' + [
   row.id, cell(row.contract), number(row.julia_timing?.median_ns), number(row.cordis_timing?.median_ns),
   ratio(row.cordis_over_julia), number(row.julia_timing?.allocation_bytes), number(row.julia_timing?.allocations), number(row.julia_timing?.samples) + ' / ' + number(row.cordis_timing?.samples), row.status,
 ].join(' | ') + ' |');
-const coverageText = (current?.ownership_coverage ?? []).map(row => {
-  const baseline = ownershipReview?.baseline?.groups?.find(group => group.feature === row.feature);
-  const coverage = substitution?.coverage?.find(group => group.feature === row.feature);
-  return '| ' + [cell(row.feature), number(row.owned), number(row.foreign), number(baseline?.unresolved) + ' → ' + number(row.unresolved),
-    coverage?.status === 'witnessed' ? coverage.cases.map(cell).join(', ') : 'unverified'].join(' | ') + ' |';
-});
+const independenceLabel = evidence.universal_independence_demonstrated ? 'independence demonstrated' : evidence.independence_status === 'partial-witnesses' ? 'partial evidence' : 'evidence incomplete';
 const readme = [
   '# Benchmarks', '',
-  'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : ''), '',
+  'Source ' + sourceLink + ' · [upstream Cordis ' + cell(inventory?.reference_version) + '](https://github.com/cordiverse/cordis/tree/' + referenceCommit + ') · ' + counts.matched + '/' + counts.total + ' matching observations' + (workflowUrl ? ' · [run](' + workflowUrl + ')' : '') + ' · [Raw results](benchmark/results/latest.json)', '',
   cell(julia?.version) + ' / Node ' + cell(cordis?.version) + ' · ' + cell(julia?.machine?.cpu) + ' · one execution thread · GC enabled.', '',
-  'Median ns per complete operation, including acquisition, cleanup, child-process startup, fresh-module compilation, and requested waits. Parent benchmark startup and warmup are excluded. Ratio = upstream Cordis / Cordis.jl. Allocations cover the Julia parent process; Node and child-process allocations are unavailable. Samples = Julia / Cordis; the Julia time budget extends to collect at least ' + cell(julia?.parameters?.minimum_samples) + ' observations.', '',
-  '## Axiomatic checks', '',
-  'Evidence validation: **' + status + '**. Architectural independence: **' + cell(evidence.independence_status) + '**. Passing checks validate the listed observations; they do not certify independence across every feature.', '',
-  'The original five-parameter matrix is preserved. The extended suite exercises ' + cell(evidence.measured_parameters) + ' parameters in one composed fixture, with ' + cell(evidence.measured_fr_dp_cells) + ' before/after FR–DP comparisons and a deliberately coupled negative control. A separate equal-contract memory-to-local provider swap checks read, byte slice, write, directory listing, sibling observations, identities and cleanup. These are finite witnesses in ' + cell(evidence.witnessed_feature_families) + '/' + cell(current?.features?.length) + ' feature families.', '',
-  '![Feature substitution coverage](benchmark/results/substitution.svg)', '',
-  'Matrix cells: **1** = observed change; **0** = measured unchanged; **?** / JSON `null` = unverified. The raw parameter matrix retains the declared service-to-consumer effect. The feature rollup takes the maximum over participating contracts and cannot show that same-family edge; provider substitution remains a separate witness. Configuration/input changes do not substitute entire library modules. The source dependency matrix is a separate structural measurement.', '',
-  '![Measured FR–DP responses](benchmark/results/axioms.svg)', '',
-  '![Source ownership and dependencies](benchmark/results/architecture.svg)', '',
-  'Source inspection covers ' + cell(current?.summary?.files) + ' files and ' + cell(current?.features?.length) + ' features: ' + cell(current?.summary?.field_mutations) + ' syntactic mutation candidates, ' + cell(current?.summary?.owned_field_mutations) + ' resolved as owned, ' + cell(current?.summary?.foreign_field_mutations) + ' resolved as foreign, and ' + cell(current?.summary?.unresolved_field_mutations) + ' unresolved. Constructors, stable local aliases and declared field types supply receiver evidence; unknown calls, rebinding, dynamic owners, overloaded properties and ambiguous mutator dispatch limit the analysis. Candidate counts include a reviewed `replace!` false positive and do not count every runtime mutation.', '',
-  '**Reviewed coupling:** the native HTTP client path writes `HTTPResponse.config`, owned by HTTP messages. This remains a conservative static unknown and is demonstrated separately by object/config identity observations. Include source depends on `YAML.Resolver.implicit_resolvers`; the pinned dependency creates separate resolver tables. The WebSocket adapter depends on HTTP close-state fields and internal helpers; its review uses source and type reflection, not a replacement or close-handshake test. None of these dependencies is reclassified as independent to make the report pass.', '',
-  '`registercommand!` now resolves its constructed `CommandSpec` before `command.handle` is assigned. The public alias registration/cleanup witness succeeds, while `alias!` retains its `CommandSpec.owner::Any` boundary as statically unresolved. Each candidate has a resolution reason and evidence trace in the [raw report](benchmark/results/latest.json).', '',
-  '| Feature family | Static owned | Static foreign | Unresolved: prior → current | Direct behavioral witnesses |',
-  '| --- | ---: | ---: | ---: | --- |',
-  ...coverageText, '',
-  'Unverified families: ' + (evidence.unverified_feature_families ?? []).map(cell).join(', ') + '. A witnessed family still has untested operations, inputs and consumers. Field-owner overrides, reviewed external representation dependencies and the original audit categories remain explicit in the raw evidence.', '',
-  '## All features', '',
-  '| ID | Measured operation | Cordis.jl ns | Cordis ns | Ratio | Bytes | Allocations | Samples | Status |',
+  '## Axiomatic checks — ' + (status === 'failed' ? 'validation failed; ' : '') + independenceLabel + ' (' + cell(evidence.witnessed_feature_families) + '/' + cell(current?.features?.length) + ' feature families)', '',
+  '### Functional independence (FR–DP)', '',
+  '![Functional independence and feature coverage](benchmark/results/substitution.svg)', '',
+  '### Structural dependencies and state ownership (DSM)', '',
+  '![Structural dependencies and state ownership](benchmark/results/architecture.svg)', '',
+  '## Performance', '',
+  '| ID | Measured operation | Cordis.jl median (ns) | Cordis median (ns) | Cordis / Cordis.jl | Julia bytes | Julia allocations | Samples (Julia / Cordis) | Status |',
   '| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |',
   ...rowsText, '',
-  ...rows.filter(row => row.policy_difference).map(row => row.id + ': ' + cell(row.policy_difference.compared) + '; implementation policy differences are retained in the raw evidence.'), '',
-  ...(errors.length ? ['## Failed checks', '', ...errors.map(error => '- ' + cell(error)), ''] : []),
 ].join('\n');
 await persist(resolve(repositoryRoot, 'README.md'), readme);
 console.log(counts.matched + '/' + counts.total + ' upstream comparisons; ' + status);
