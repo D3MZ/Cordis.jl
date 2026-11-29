@@ -75,7 +75,7 @@
 <text class="label" x="168" y="158" text-anchor="end">3. Context and services</text>
 <rect x="175" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Text: 0</title></rect>
 <rect x="188" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Project metadata: 0</title></rect>
-<rect x="201" y="148" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Context and services: 11</title></rect>
+<rect x="201" y="148" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Context and services: 46</title></rect>
 <rect x="214" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Lifecycle: 0</title></rect>
 <rect x="227" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Events: 0</title></rect>
 <rect x="240" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Logging: 0</title></rect>
@@ -103,13 +103,13 @@
 <rect x="526" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← SSE: 0</title></rect>
 <rect x="539" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← MIME: 0</title></rect>
 <rect x="552" y="148" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Static files: 0</title></rect>
-<rect x="565" y="148" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Unresolved: 37</title></rect>
-<text class="number" x="571.5" y="157.5" text-anchor="middle">37</text>
+<rect x="565" y="148" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Context and services ← Unresolved: 2</title></rect>
+<text class="number" x="571.5" y="157.5" text-anchor="middle">2</text>
 <text class="label" x="168" y="171" text-anchor="end">4. Lifecycle</text>
 <rect x="175" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Text: 0</title></rect>
 <rect x="188" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Project metadata: 0</title></rect>
 <rect x="201" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Context and services: 0</title></rect>
-<rect x="214" y="161" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Lifecycle: 11</title></rect>
+<rect x="214" y="161" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Lifecycle: 29</title></rect>
 <rect x="227" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Events: 0</title></rect>
 <rect x="240" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Logging: 0</title></rect>
 <rect x="253" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Timers: 0</title></rect>
@@ -136,8 +136,8 @@
 <rect x="526" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← SSE: 0</title></rect>
 <rect x="539" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← MIME: 0</title></rect>
 <rect x="552" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Static files: 0</title></rect>
-<rect x="565" y="161" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Unresolved: 18</title></rect>
-<text class="number" x="571.5" y="170.5" text-anchor="middle">18</text>
+<rect x="565" y="161" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Unresolved: 0</title></rect>
+<text class="number" x="571.5" y="170.5" text-anchor="middle">0</text>
 <text class="label" x="168" y="184" text-anchor="end">5. Events</text>
 <rect x="175" y="174" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Events ← Text: 0</title></rect>
 <rect x="188" y="174" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Events ← Project metadata: 0</title></rect>
@@ -483,7 +483,7 @@
 <rect x="318" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← File watching: 0</title></rect>
 <rect x="331" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Glob matching: 0</title></rect>
 <rect x="344" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Atomic publication: 0</title></rect>
-<rect x="357" y="304" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Loader: 16</title></rect>
+<rect x="357" y="304" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Loader: 55</title></rect>
 <rect x="370" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Configuration journal: 0</title></rect>
 <rect x="383" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Include source: 0</title></rect>
 <rect x="396" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Hot replacement: 0</title></rect>
@@ -499,8 +499,8 @@
 <rect x="526" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← SSE: 0</title></rect>
 <rect x="539" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← MIME: 0</title></rect>
 <rect x="552" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Static files: 0</title></rect>
-<rect x="565" y="304" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Unresolved: 42</title></rect>
-<text class="number" x="571.5" y="313.5" text-anchor="middle">42</text>
+<rect x="565" y="304" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Unresolved: 5</title></rect>
+<text class="number" x="571.5" y="313.5" text-anchor="middle">5</text>
 <text class="label" x="168" y="327" text-anchor="end">16. Configuration journal</text>
 <rect x="175" y="317" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Configuration journal ← Text: 0</title></rect>
 <rect x="188" y="317" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Configuration journal ← Project metadata: 0</title></rect>
@@ -551,7 +551,7 @@
 <rect x="344" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Atomic publication: 0</title></rect>
 <rect x="357" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Loader: 0</title></rect>
 <rect x="370" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Configuration journal: 0</title></rect>
-<rect x="383" y="330" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Include source: 3</title></rect>
+<rect x="383" y="330" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Include source: 25</title></rect>
 <rect x="396" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Hot replacement: 0</title></rect>
 <rect x="409" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← CLI: 0</title></rect>
 <rect x="422" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Supervision: 0</title></rect>
@@ -565,8 +565,8 @@
 <rect x="526" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← SSE: 0</title></rect>
 <rect x="539" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← MIME: 0</title></rect>
 <rect x="552" y="330" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Static files: 0</title></rect>
-<rect x="565" y="330" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Unresolved: 24</title></rect>
-<text class="number" x="571.5" y="339.5" text-anchor="middle">24</text>
+<rect x="565" y="330" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>Include source ← Unresolved: 2</title></rect>
+<text class="number" x="571.5" y="339.5" text-anchor="middle">2</text>
 <text class="label" x="168" y="353" text-anchor="end">18. Hot replacement</text>
 <rect x="175" y="343" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Hot replacement ← Text: 0</title></rect>
 <rect x="188" y="343" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Hot replacement ← Project metadata: 0</title></rect>
@@ -619,7 +619,7 @@
 <rect x="370" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Configuration journal: 0</title></rect>
 <rect x="383" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Include source: 0</title></rect>
 <rect x="396" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Hot replacement: 0</title></rect>
-<rect x="409" y="356" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← CLI: 20</title></rect>
+<rect x="409" y="356" width="13" height="13" fill="#1d293b" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← CLI: 22</title></rect>
 <rect x="422" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Supervision: 0</title></rect>
 <rect x="435" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Packages: 0</title></rect>
 <rect x="448" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← HTTP messages: 0</title></rect>
@@ -631,8 +631,8 @@
 <rect x="526" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← SSE: 0</title></rect>
 <rect x="539" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← MIME: 0</title></rect>
 <rect x="552" y="356" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Static files: 0</title></rect>
-<rect x="565" y="356" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Unresolved: 2</title></rect>
-<text class="number" x="571.5" y="365.5" text-anchor="middle">2</text>
+<rect x="565" y="356" width="13" height="13" fill="#f1d18a" stroke="#dde3e9" stroke-width="0.6"><title>CLI ← Unresolved: 0</title></rect>
+<text class="number" x="571.5" y="365.5" text-anchor="middle">0</text>
 <text class="label" x="168" y="379" text-anchor="end">20. Supervision</text>
 <rect x="175" y="369" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Supervision ← Text: 0</title></rect>
 <rect x="188" y="369" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Supervision ← Project metadata: 0</title></rect>
@@ -1028,7 +1028,7 @@
 <text class="number" x="558.5" y="114" text-anchor="middle"><title>Static files</title>30</text>
 <text class="number" x="571.5" y="114" text-anchor="middle"><title>Unresolved</title>31</text>
 <text class="heading" x="606" y="76">Source dependencies</text>
-<text class="note" x="606" y="96">685 declared references · 0 private references</text>
+<text class="note" x="606" y="96">694 declared references · 0 private references</text>
 <text class="label" x="754" y="132" text-anchor="end">1. Text</text>
 <rect x="761" y="122" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Text ← Text: 0</title></rect>
 <rect x="774" y="122" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Text ← Project metadata: 0</title></rect>
@@ -1125,7 +1125,7 @@
 <text class="label" x="754" y="171" text-anchor="end">4. Lifecycle</text>
 <rect x="761" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Text: 0</title></rect>
 <rect x="774" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Project metadata: 0</title></rect>
-<rect x="787" y="161" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Context and services: 51</title></rect>
+<rect x="787" y="161" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Context and services: 59</title></rect>
 <rect x="800" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Lifecycle: 0</title></rect>
 <rect x="813" y="161" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Events: 3</title></rect>
 <rect x="826" y="161" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Lifecycle ← Logging: 0</title></rect>
@@ -1466,7 +1466,7 @@
 <text class="label" x="754" y="314" text-anchor="end">15. Loader</text>
 <rect x="761" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Text: 0</title></rect>
 <rect x="774" y="304" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Project metadata: 3</title></rect>
-<rect x="787" y="304" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Context and services: 28</title></rect>
+<rect x="787" y="304" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Context and services: 29</title></rect>
 <rect x="800" y="304" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Lifecycle: 11</title></rect>
 <rect x="813" y="304" width="13" height="13" fill="#3e73a3" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Events: 2</title></rect>
 <rect x="826" y="304" width="13" height="13" fill="#ffffff" stroke="#dde3e9" stroke-width="0.6"><title>Loader ← Logging: 0</title></rect>
@@ -1989,5 +1989,5 @@
 <text class="number" x="1118.5" y="114" text-anchor="middle"><title>SSE</title>28</text>
 <text class="number" x="1131.5" y="114" text-anchor="middle"><title>MIME</title>29</text>
 <text class="number" x="1144.5" y="114" text-anchor="middle"><title>Static files</title>30</text>
-<text class="note" x="20" y="528">179 owned candidates · 221 unresolved · 30 features · 43 files. Reviewed runtime and external dependencies are reported separately.</text>
+<text class="note" x="20" y="528">295 owned candidates · 107 unresolved · 30 features · 43 files. Reviewed runtime and external dependencies are reported separately.</text>
 </svg>
