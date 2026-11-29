@@ -52,6 +52,10 @@ function measurefeature(scenario;seconds,samples,validateonly)
     validateonly && return Dict("status"=>"verified","observation"=>actual,"expected"=>expected)
     benchmark = @benchmarkable $callback() evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
     trial = BenchmarkTools.run(benchmark)
+    for sample in length(trial.times)+1:min(samples,5)
+        additional = BenchmarkTools.run(benchmark; seconds, samples=1, warmup=false)
+        push!(trial,only(additional.times),only(additional.gctimes),additional.memory,additional.allocs)
+    end
 
     Dict(
         "status"=>"ok","observation"=>actual,"expected"=>expected,
@@ -76,7 +80,7 @@ function main()
         "reference_commit"=>INVENTORY["reference_commit"],"generated_at"=>string(now(UTC))*"Z",
         "machine"=>Dict("cpu"=>first(Sys.cpu_info()).model,"architecture"=>string(Sys.ARCH),
             "os"=>string(Sys.KERNEL),"threads"=>Threads.nthreads(:default),"interactive_threads"=>Threads.nthreads(:interactive),"memory_bytes"=>Sys.total_memory()),
-        "parameters"=>Dict("seconds"=>seconds,"samples"=>samples,"evals"=>1,"gc_enabled"=>true,"validate_only"=>validateonly),
+        "parameters"=>Dict("seconds"=>seconds,"samples"=>samples,"minimum_samples"=>min(samples,5),"evals"=>1,"gc_enabled"=>true,"validate_only"=>validateonly),
         "features"=>rows,
     )
     writejson(output,report)

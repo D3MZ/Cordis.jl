@@ -79,6 +79,14 @@ function main()
         end evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
         observations["owned_byte_read"] = kernelmeasurement(scalar_read,Int(read(stream,UInt8)))
 
+        filter = createfilter(["**/*.jl"])
+        matched = "src/core.jl"
+        missed = "docs/api/reference.md"
+        glob_match = @benchmarkable $filter($matched,false) evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        glob_miss = @benchmarkable $filter($missed,false) evals=1 seconds=seconds samples=samples gctrial=false gcsample=false
+        observations["glob_match"] = kernelmeasurement(glob_match,filter(matched,false))
+        observations["glob_miss"] = kernelmeasurement(glob_miss,filter(missed,false))
+
         input = Ref(1)
         received = Ref(0)
         on(context,:message,value->(received[]=value))
@@ -107,7 +115,7 @@ function main()
     finally
         wait(dispose(context))
     end
-    zeroallocation = ("empty_event_dispatch","service_lookup","dependency_epoch","owned_byte_read","bound_callable")
+    zeroallocation = ("empty_event_dispatch","service_lookup","dependency_epoch","owned_byte_read","bound_callable","glob_match","glob_miss")
     for (name,measurement) in observations
         measurement["allocation_policy"] = name in zeroallocation ? "zero" : "dynamic callback or scoped view"
     end

@@ -142,7 +142,7 @@ function reportdiagnostic(context,error;origin=:runtime)
     end
 end
 configurecomponent(::Nothing,config) = config
-Base.@nospecializeinfer configurecomponent(@nospecialize(component::Component),config) = component.configure(config)
+Base.@nospecializeinfer configurecomponent(@nospecialize(component::Component),config) = getfield(component,:configure)(config)
 configurehook(fiber,next) = configurecomponent(fiber.component,next())
 updatehook(fiber,config,next) = localwaterfall(contextof(fiber),fiber,"internal/update",config;terminal=next,thisarg=fiber)
 defaultlisteners() = (
@@ -204,7 +204,7 @@ inheritable(context::Context,owner,name) = context === owner || (!haskey(context
 committedbinding(::Nothing,name) = nothing
 committedbinding(bindings::AbstractDict,name) = get(bindings,name,nothing)
 parentadmission(::Nothing,parent,name,realm) = nothing
-parentadmission(component,parent,name,realm) = locateadmission(parent,name,realm)
+Base.@nospecializeinfer parentadmission(@nospecialize(component),parent,name,realm) = locateadmission(parent,name,realm)
 function inheritedadmission(fiber,name,realm)
     binding = committedbinding(fiber.committed,name)
     if !isnothing(binding) || haskey(fiber.inject,name)
@@ -458,23 +458,22 @@ initialize(value) = nothing
 initializerresult(callback,context,config) = applicable(callback,context,config) ? callback(context,config) : callback(context)
 initializecomponent(callback,context,config) = initializerresult(callback,context,config)
 initializecomponent(callback::Type,context,config) = initialize(initializerresult(callback,context,config))
-_initialize_atworld(component::Component,context,config) = initializecomponent(component.callback,context,config)
-initialize(component::Component,context::Context,config) = invokecallback(_initialize_atworld,component,context,config)
+initialize(component::Component,context::Context,config) = invokecallback(initializecomponent,getfield(component,:callback),context,config)
 Base.@nospecializeinfer componentvalue(@nospecialize(component::Component)) = component
 componentvalue(value) = Component(value)
 componentalias(::Nothing,aliases,@nospecialize(component)) = component
 function componentalias(following::Component,aliases,component)
-    while haskey(aliases,following.callback)
-        following = aliases[following.callback]
+    while haskey(aliases,getfield(following,:callback))
+        following = aliases[getfield(following,:callback)]
     end
     following
 end
 Base.@nospecializeinfer function _component(context::Context,@nospecialize(value))
     component = componentvalue(value)
     aliases = context.runtime.aliases
-    componentalias(get(aliases,component.callback,nothing),aliases,component)
+    componentalias(get(aliases,getfield(component,:callback),nothing),aliases,component)
 end
-Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!(() -> Implementation(component,Fiber[]),runtime.implementations,component.callback)::Implementation{Fiber}
+Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!(() -> Implementation(component,Fiber[]),runtime.implementations,getfield(component,:callback))::Implementation{Fiber}
 function newfiber!(context,implementation,requirements,config,onconfig,ondispose,transform)
     context.runtime.counter += 1
     child = derive(context)
@@ -493,14 +492,14 @@ function releasecomponent!(fiber::Fiber)
     disposecallback(fiber.ondispose,fiber)
     unindexfiber!(fiber)
     filter!(other -> other !== fiber,fiber.runtime.fibers)
-    isempty(fiber.runtime.fibers) && delete!(fiber.ctx.runtime.implementations,fiber.component.callback)
+    isempty(fiber.runtime.fibers) && delete!(fiber.ctx.runtime.implementations,getfield(fiber.component,:callback))
     leak(fiber.parent,fiber.ownerhandle)
     nothing
 end
 Base.@nospecializeinfer function use(context::Context,@nospecialize(value),config=nothing;commit=nothing,onconfig=commit,ondispose=nothing,resolve=nothing,transform=resolve)
     assertactive(context)
     component = _component(context,value)::Component
-    fiber = newfiber!(context,implementation!(context.runtime,component),component.inject,config,onconfig,ondispose,transform)
+    fiber = newfiber!(context,implementation!(context.runtime,component),getfield(component,:inject),config,onconfig,ondispose,transform)
     emit(context,"internal/plugin",fiber)
     _checkbindings!(fiber,keys(fiber.inject))
     reconcile!(fiber)
@@ -601,10 +600,10 @@ resolveconfig(fiber::Fiber,config) = invokecallback(_resolved_atworld,fiber,conf
 implementationfibers(::Nothing) = Fiber[]
 implementationfibers(implementation::Implementation) = copy(implementation.fibers)
 Base.@nospecializeinfer function redirectimplementation!(runtime,@nospecialize(previous::Component),@nospecialize(following::Component))
-    delete!(runtime.aliases,following.callback)
-    if previous.callback !== following.callback
-        delete!(runtime.implementations,previous.callback)
-        runtime.aliases[previous.callback] = following
+    delete!(runtime.aliases,getfield(following,:callback))
+    if getfield(previous,:callback) !== getfield(following,:callback)
+        delete!(runtime.implementations,getfield(previous,:callback))
+        runtime.aliases[getfield(previous,:callback)] = following
     end
     nothing
 end
@@ -628,12 +627,13 @@ function replacefiber!(context,fiber,target,requirements)
 end
 Base.@nospecializeinfer function replace!(context::Context,@nospecialize(old),@nospecialize(new))
     previous,following = _component(context,old)::Component,componentvalue(new)::Component
-    fibers = implementationfibers(get(context.runtime.implementations,previous.callback,nothing))
-    previous.callback !== following.callback && foreach(unindexfiber!,fibers)
+    fibers = implementationfibers(get(context.runtime.implementations,getfield(previous,:callback),nothing))
+    getfield(previous,:callback) !== getfield(following,:callback) && foreach(unindexfiber!,fibers)
     redirectimplementation!(context.runtime,previous,following)
     if !isempty(fibers)
         target = implementation!(context.runtime,following)
-        foreach(fiber -> replacefiber!(context,fiber,target,following.inject),fibers)
+        requirements = getfield(following,:inject)
+        foreach(fiber -> replacefiber!(context,fiber,target,requirements),fibers)
     end
     fibers
 end
@@ -728,7 +728,7 @@ function remap!(context::Context,name,realm)
 end
 
 componentname(::Nothing) = "root"
-Base.@nospecializeinfer componentname(@nospecialize(component::Component)) = component.name
+Base.@nospecializeinfer componentname(@nospecialize(component::Component)) = getfield(component,:name)
 function componentorigin(context::Context)
     owner = contextfiber(definitioncontext(context))
     named = owner

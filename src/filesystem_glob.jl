@@ -14,8 +14,8 @@ _pathcontains(base::AbstractString, path::AbstractString) = isempty(base) || pat
 
 function _normalizepattern(pattern::AbstractString)
     startswith(pattern, "/") && throw(ArgumentError("filter patterns must remain relative to the watch"))
-    segments = String[]
-    for segment in split(pattern, '/')
+    segments = typeof(SubString(pattern))[]
+    for segment in eachsplit(pattern, '/')
         segment in ("", ".") && continue
         segment == ".." ? (isempty(segments) ? throw(ArgumentError("filter pattern leaves the watch")) : pop!(segments)) : push!(segments, segment)
     end
@@ -33,26 +33,27 @@ end
 
 function _globgroup(characters,start,opening,closing)
     depth=1;index=start;escaped=false
-    while index<=length(characters) && depth>0
+    while index<=lastindex(characters) && depth>0
         character=characters[index]
         depth+=(!escaped && character==opening)-(!escaped && character==closing)
         escaped=!escaped && character=='\\'
-        index+=1
+        index=nextind(characters,index)
     end
-    depth==0 ? index-1 : nothing
+    depth==0 ? prevind(characters,index) : nothing
 end
 function _globalternatives(pattern,separator)
-    pieces=String[];buffer=IOBuffer();depth=0;escaped=false
-    for character in pattern
+    pieces=typeof(SubString(pattern))[];start=firstindex(pattern);depth=0;escaped=false
+    for index in eachindex(pattern)
+        character=pattern[index]
         if !escaped && character==separator && depth==0
-            push!(pieces,takestring!(buffer))
+            push!(pieces,SubString(pattern,start,prevind(pattern,index)))
+            start=nextind(pattern,index)
         else
             depth+=(!escaped && character ∈ ('(','{','['))-(!escaped && character ∈ (')','}',']'))
             escaped=!escaped && character=='\\'
-            print(buffer,character)
         end
     end
-    push!(pieces,takestring!(buffer))
+    push!(pieces,SubString(pattern,start))
 end
 
 const _GLOB_POSIX_CLASSES = Dict(
@@ -68,20 +69,20 @@ function bracketexpression(body,characters,start,stop,negated,posix)
     contents=negated && !posix && !occursin('/',body) ? body*"/" : body
     expression="["*contents*"]"
     special=any(character->character ∈ ('-','*','+','?','.','^','\$','{','}','(',')','|','[',']'),contents)
-    special ? expression : "(?:"*literalpattern(@view characters[start:stop])*"|"*expression*")"
+    special ? expression : "(?:"*literalpattern(SubString(characters,start,stop))*"|"*expression*")"
 end
 function _globbracket(characters, start)
-    output=IOBuffer();index=start+1;initial=true;negated=false;posix=false;result=nothing
-    while index<=length(characters) && result===nothing
+    output=IOBuffer();index=nextind(characters,start);initial=true;negated=false;posix=false;result=nothing
+    while index<=lastindex(characters) && result===nothing
         character=characters[index]
         if initial && !negated && character in ('!','^')
-            negated=true;print(output,'^');index+=1;continue
-        elseif character=='\\' && index<length(characters)
-            print(output,'\\',characters[index+1]);index+=2;initial=false;continue
-        elseif character=='[' && index<length(characters) && characters[index+1]==':'
+            negated=true;print(output,'^');index=nextind(characters,index);continue
+        elseif character=='\\' && index<lastindex(characters)
+            print(output,'\\',characters[nextind(characters,index)]);index=nextind(characters,index,2);initial=false;continue
+        elseif character=='[' && index<lastindex(characters) && characters[index+1]==':'
             ending=findnext(==(']'),characters,index+2)
-            if ending!==nothing && characters[ending-1]==':'
-                name=String(characters[index+2:ending-2]);replacement=get(_GLOB_POSIX_CLASSES,name,nothing)
+            if ending!==nothing && characters[prevind(characters,ending)]==':'
+                name=SubString(characters,index+2,prevind(characters,ending,2));replacement=get(_GLOB_POSIX_CLASSES,name,nothing)
                 posix=true
                 if replacement!==nothing
                     print(output,replacement);index=ending+1;initial=false;continue
@@ -91,12 +92,12 @@ function _globbracket(characters, start)
         elseif character==']' && !initial
             body=takestring!(output)
             result=bracketexpression(body,characters,start,index,negated,posix),index
-        elseif character in ('[',']') || (character=='-' && index<length(characters) && characters[index+1]==']')
+        elseif character in ('[',']') || (character=='-' && index<lastindex(characters) && characters[index+1]==']')
             print(output,'\\',character)
         else
             print(output,character)
         end
-        initial=false;index+=1
+        initial=false;index=nextind(characters,index)
     end
     result
 end
@@ -105,23 +106,23 @@ dotguard(dot) = dot ? raw"(?!\.{1,2}(?:/|$))" : raw"(?!\.)"
 function globextgroup(characters,index,startsegment,dot)
     ending=_globgroup(characters,index+2,'(',')')
     ending===nothing && throw(ArgumentError("unclosed extglob"))
-    choices=_globalternatives(String(characters[index+2:ending-1]),'|')
+    choices=_globalternatives(SubString(characters,index+2,prevind(characters,ending)),'|')
     body=join((_globbody(choice,startsegment;dot,branch=true) for choice in choices),'|')
     kind=characters[index]
     quantifier=kind ∈ ('*','?','+') ? string(kind) : ""
-    boundary=ending==length(characters) || characters[ending+1]=='/' ? "(?:/|\$)" : ""
+    boundary=ending==lastindex(characters) || characters[ending+1]=='/' ? "(?:/|\$)" : ""
     expression=kind=='!' ? "(?!(?:$body)$boundary)[^/]*" : "(?:$body)"*quantifier
     expression,ending
 end
 function globstars(characters,index,startsegment,dot,branch)
-    double=index<length(characters) && characters[index+1]=='*'
+    double=index<lastindex(characters) && characters[index+1]=='*'
     ending=index+double
-    separator=double && ending<length(characters) && characters[ending+1]=='/'
+    separator=double && ending<lastindex(characters) && characters[ending+1]=='/'
     guard=dotguard(dot)
     if separator
         "(?:"*guard*"[^/]+/)*",ending+1,true
     elseif double
-        globstar=startsegment && (ending==length(characters) || (ending==2 && characters[ending+1]=='.'))
+        globstar=startsegment && (ending==lastindex(characters) || (ending==2 && characters[ending+1]=='.'))
         expression=globstar ? "(?:"*guard*"[^/]+(?:/"*guard*"[^/]+)*)?" : (startsegment ? guard*"[^/]*" : "[^/]*")
         expression,ending,false
     else
@@ -134,7 +135,7 @@ function globbrace(characters,index,startsegment,dot)
     if ending===nothing
         raw"\{",index
     else
-        body=String(characters[index+1:ending-1])
+        body=SubString(characters,index+1,prevind(characters,ending))
         alternatives=_globalternatives(body,',')
         expression=if length(alternatives)==1 && occursin("..",body) && !occursin(r"[{}]",body)
             _globrange(body)
@@ -159,16 +160,16 @@ function _globrange(body)
 end
 
 function _globbody(pattern::AbstractString,startsegment::Bool=true;dot::Bool=false,branch::Bool=false)
-    characters = collect(pattern)
+    characters = pattern
     output = IOBuffer()
     index = 1
-    while index <= length(characters)
+    while index <= lastindex(characters)
         character = characters[index]
         nextsegment=false
-        if character == '\\' && index < length(characters)
-            index += 1
+        if character == '\\' && index < lastindex(characters)
+            index = nextind(characters,index)
             printliteral(output,characters[index])
-        elseif character in ('*','?','@','+','!') && index < length(characters) && characters[index+1] == '('
+        elseif character in ('*','?','@','+','!') && index < lastindex(characters) && characters[index+1] == '('
             expression,index=globextgroup(characters,index,startsegment,dot)
             print(output,expression)
         elseif character == '*'
@@ -192,7 +193,7 @@ function _globbody(pattern::AbstractString,startsegment::Bool=true;dot::Bool=fal
             printliteral(output,character)
         end
         startsegment=nextsegment || character=='/'
-        index += 1
+        index = nextind(characters,index)
     end
     takestring!(output)
 end
@@ -220,7 +221,7 @@ struct AncestorPaths{S<:AbstractString}
     path::S
 end
 Base.IteratorSize(::Type{<:AncestorPaths}) = Base.SizeUnknown()
-function Base.iterate(paths::AncestorPaths,stop=lastindex(paths.path))
+@inline function Base.iterate(paths::AncestorPaths,stop=lastindex(paths.path))
     boundary=findprev(==('/'),paths.path,stop)
     boundary===nothing ? nothing : (SubString(paths.path,1,prevind(paths.path,boundary)),prevind(paths.path,boundary))
 end
@@ -229,9 +230,7 @@ function _matchesupward(rule::WatchRule,path::AbstractString)
     matchesrule(rule,path) || (rule.upward && any(parent->matchesrule(rule,parent),AncestorPaths(path)))
 end
 function (filter::WatchFilter)(path::AbstractString, directory::Bool)
-    index=findlast(rule->_matchesupward(rule,path),filter.rules)
-    included=index!==nothing && !filter.rules[index].negated
-    later=(rule for (position,rule) in enumerate(filter.rules) if position>something(index,0) && !rule.negated)
-    included || (directory && any(rule->_pathcontains(rule.base,path) || _pathcontains(path,rule.base),later))
+    index=something(findlast(rule->_matchesupward(rule,path),filter.rules),0)
+    included=index>0 && !filter.rules[index].negated
+    included || (directory && any(rule->!rule.negated && (_pathcontains(rule.base,path) || _pathcontains(path,rule.base)),Iterators.drop(filter.rules,index)))
 end
-

@@ -293,7 +293,7 @@ initialaction(state::LifecycleState) = ifelse(state.committed & state.current,In
 completionaction(state::LifecycleState) = ifelse(state.current,PublishEpoch(),lifecycleplan(state))
 
 initializefiber(fiber,::Nothing) = nothing
-initializefiber(fiber,component) = initialize(component,fiber.ctx,resolveconfig(fiber,fiber.config))
+Base.@nospecializeinfer initializefiber(fiber,@nospecialize(component)) = initialize(component,fiber.ctx,resolveconfig(fiber,fiber.config))
 function initializeepoch!(fiber)
     episode = fiber.epoch
     try
