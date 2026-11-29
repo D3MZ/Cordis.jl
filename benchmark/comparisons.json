@@ -1,10 +1,18 @@
 {
   "schema_version": 1,
   "baseline_repository": "https://github.com/D3MZ/Cordis.jl.git",
-  "baseline_commit": "8acc6743211b7ae27e792b5bb8cc89f4d2a8ac1c",
+  "baseline_commit": "3f9daa0e6016c8387c5a04e2f3a2eba0721aea7c",
   "components_repository": "https://github.com/D3MZ/Components.jl.git",
   "components_commit": "a5b243134bb0176bcbb7ebd37eab3226c491db9e",
   "maximum_components_relative_time": 1.2,
-  "baseline_description": "Published implementation before the math-first refactor; this commit adds only the first CI report to source revision 8d5357e8215a56ac71dc5223bd7fe4f80b3c8d69.",
-  "components_source_sha256": "627e306448549ca1875d56569dfa4e76cefdb714cf429df70ab0a81f2506d13f"
+  "baseline_description": "Immediate published baseline before inverse dependency indexing; source revision 865830b029b43385294c64a5be30432df267c729. The earlier cumulative comparison remains in report commit 3f9daa0e6016c8387c5a04e2f3a2eba0721aea7c.",
+  "components_source_sha256": "627e306448549ca1875d56569dfa4e76cefdb714cf429df70ab0a81f2506d13f",
+  "optimization_gate": {
+    "branch": "perf/symbolic-dependencies",
+    "minimum_sparse_speedup": 1.1,
+    "maximum_small_relative_time": 1.2,
+    "maximum_core_geomean_relative_time": 1.03,
+    "maximum_core_allocation_ratio": 1,
+    "minimum_components_within_target": 11
+  }
 }

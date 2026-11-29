@@ -496,6 +496,7 @@ function newfiber!(context,implementation,requirements,config,onconfig,ondispose
     fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,0,nothing,nothing,Dict{String,Any}(),nothing,Any[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
     child.fiber = fiber
     push!(implementation.fibers,fiber)
+    indexfiber!(fiber)
     fiber.ownerhandle = effect(context,() -> () -> dispose(fiber);label="use")
     fiber
 end
@@ -505,6 +506,7 @@ disposecallback(callback,fiber) = invokecallback(callback,fiber)
 function releasecomponent!(fiber::Fiber)
     emit(fiber.ctx,"internal/plugin",fiber)
     disposecallback(fiber.ondispose,fiber)
+    unindexfiber!(fiber)
     filter!(other -> other !== fiber,fiber.runtime.fibers)
     isempty(fiber.runtime.fibers) && delete!(fiber.ctx.runtime.implementations,fiber.component.callback)
     leak(fiber.parent,fiber.ownerhandle)
@@ -561,17 +563,31 @@ function notifyservice!(context,name,filter)
     binding = resolvebinding(context,name;strict=false)
     emit(context,"internal/service",name,servicepayload(binding);thisarg=context,filter=target -> filter(target,name))
 end
-requiresany(fiber::Fiber,names) = !isdisjoint(keys(fiber.inject),names)
-issubscribed(implementation,query::F) where F = any(query,implementation.fibers)
+# Inverse dependency relation: a key maps to the fibers declaring it.
+const DependencyIndex = Dict{String,Vector{Fiber}}
+dependencyindex(context::Context) = get(context.runtime.attachments,dependencyindex,nothing)::Union{Nothing,DependencyIndex}
+dependencyindex!(context::Context) = attachment!(DependencyIndex,context,dependencyindex)::DependencyIndex
+
+indexfiber!(fiber::Fiber) = foreach(name -> push!(get!(Vector{Fiber},dependencyindex!(fiber.ctx),name),fiber),keys(fiber.inject))
+unindexname!(index,name,::Nothing,fiber) = nothing
+function unindexname!(index,name,consumers::Vector{Fiber},fiber)
+    filter!(other -> other !== fiber,consumers)
+    isempty(consumers) && delete!(index,name)
+    nothing
+end
+unindexfiber!(::Nothing,fiber) = nothing
+unindexfiber!(index::DependencyIndex,fiber) = foreach(name -> unindexname!(index,name,get(index,name,nothing),fiber),keys(fiber.inject))
+unindexfiber!(fiber::Fiber) = unindexfiber!(dependencyindex(fiber.ctx),fiber)
+
+# Snapshot before invoking callbacks: registrations, replacement and retirement
+# may reenter notification. The realm/admission predicate remains live.
+dependencysnapshot(::Nothing) = ()
+dependencysnapshot(consumers::Vector{Fiber}) = copy(consumers)
+affectedfibers(::Nothing,names) = ()
+affectedfibers(index::DependencyIndex,names::Tuple{String}) = dependencysnapshot(get(index,only(names),nothing))
+affectedfibers(index::DependencyIndex,names) = unique!(foldl(append!,(get(index,name,()) for name in names);init=Fiber[]))
 function notifydependencies!(context,names,filter::F) where F
-    query = Base.Fix2(requiresany,names)
-    for implementation in collect(values(context.runtime.implementations))
-        if issubscribed(implementation,query)
-            for fiber::Fiber in copy(implementation.fibers)
-                refreshbindings!(fiber,names,filter)
-            end
-        end
-    end
+    foreach(fiber -> refreshbindings!(fiber,names,filter),affectedfibers(dependencyindex(context),names))
     nothing
 end
 function notify!(context::Context,names;filter=(target,name) -> _realm(target,name)==_realm(context,name))
@@ -622,8 +638,10 @@ function assignimplementation!(fiber,target)
     nothing
 end
 function replacefiber!(context,fiber,target,requirements)
+    unindexfiber!(fiber)
     assignimplementation!(fiber,target)
     fiber.inject = copy(requirements)
+    indexfiber!(fiber)
     empty!(fiber.candidate)
     _checkbindings!(fiber,keys(fiber.inject))
     replaceepoch!(fiber;context)
@@ -631,6 +649,7 @@ end
 Base.@nospecializeinfer function replace!(context::Context,@nospecialize(old),@nospecialize(new))
     previous,following = _component(context,old)::Component,componentvalue(new)::Component
     fibers = implementationfibers(get(context.runtime.implementations,previous.callback,nothing))
+    previous.callback !== following.callback && foreach(unindexfiber!,fibers)
     redirectimplementation!(context.runtime,previous,following)
     if !isempty(fibers)
         target = implementation!(context.runtime,following)
