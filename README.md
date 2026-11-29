@@ -18,5 +18,3 @@ Source [7f5a1058b1ee](https://github.com/D3MZ/Cordis.jl/commit/7f5a1058b1eee732e
 <tr><td>C06</td><td>Two effects; reverse-ordered cleanup</td><td align="right">1253×</td><td align="right">0.000269</td><td align="right">496</td><td align="right">12</td><td align="right">0.3371</td></tr>
 </tbody>
 </table>
-
-Matched observable lifecycle paths; explicit Julia reconciliation versus native Cordis fibers. Speedup is computed from unrounded medians; — denotes an inconclusive family-wise 95% median-ratio interval under the sampling model.
