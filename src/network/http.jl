@@ -46,16 +46,14 @@ end
 HTTPClient(context::Context,config;transport=NativeHTTPTransport()) = HTTPClient(context;transport,httpoptions(config)...)
 scoped(client::HTTPClient,context::Context) = HTTPClient(context,client.config,client.decoders,client.proxies,client.transport)
 function resolveconfig(client::HTTPClient,options=nothing)
-    merge(client.config,httpoptions(interception(client.ctx,"std:http")),httpoptions(options))
+    httpoptions(client.config,interception(client.ctx,"std:http"),options)
 end
 function requestconfig(client,options,keywords)
-    explicit = httpoptions(options)
-    overrides = httpoptions(keywords)
-    merge(client.config,httpoptions(interception(client.ctx,"std:http")),explicit,overrides)
+    httpoptions(client.config,interception(client.ctx,"std:http"),options,keywords)
 end
 function extend(client::HTTPClient,options=nothing;kwargs...)
-    source = merge(httpoptions(options),httpoptions(kwargs))
-    config = merge(client.config,source)
+    source = httpoptions(options,kwargs)
+    config = httpoptions(client.config,source)
     config[:headers] = merge(httpheaders(get(client.config,:headers,nothing)),httpheaders(get(source,:headers,nothing)))
     HTTPClient(client.ctx,config,client.decoders,client.proxies,client.transport)
 end
@@ -73,7 +71,8 @@ function proxyfactory(client::HTTPClient,names,callback)
     end
 end
 
-resolveurl(url,config=Dict{Symbol,Any}();websocket=false) = configuredurl(url,httpoptions(config);websocket)
+resolveurl(url,config=(;);websocket=false) = configuredurl(url,httpoptions(config);websocket)
+resolveurl(url,config::NamedTuple;websocket=false) = configuredurl(url,config;websocket)
 function configuredurl(url,config;websocket=false)
     uri = URIs.URI(string(url))
     base = get(config,:baseUrl,get(config,:baseurl,nothing))
@@ -160,7 +159,7 @@ function transportrequest(proxy,uri,init,config)
     redirect = get(config,:redirect,"follow")
     stream = HTTP.open(init.method,string(uri),collect(init.headers);retry=false,cookies=false,redirect=redirect=="follow",proxy=proxyuri(proxy),context=init.context,decompress=true)
     try
-        init.body === nothing || copybody!(stream,init.body)
+        copybody!(stream,init.body)
         HTTP.startread(stream)
         response = stream.response
         redirect == "error" && 300<=response.status<400 && throw(HTTPError(nothing,"redirect forbidden"))
@@ -189,10 +188,14 @@ function requestcancellation(signal)
     signal === nothing || push!(signal.callbacks,cancellation)
     cancellation
 end
-function requestdeadline(context,cancellation,milliseconds)
+struct NoRequestDeadline end
+dispose(::NoRequestDeadline) = nothing
+requestdeadline(context,cancellation,milliseconds) = requestdeadline(context,cancellation,milliseconds,Val(milliseconds > 0))
+requestdeadline(context,cancellation,milliseconds,::Val{false}) = NoRequestDeadline()
+function requestdeadline(context,cancellation,milliseconds,::Val{true})
     effect(context;label="http.timeout") do
-        timer = milliseconds > 0 ? Timer(_->cancellation(HTTPError(:TIMEOUT,"request timeout")),milliseconds/1000) : nothing
-        ()->(timer===nothing || close(timer))
+        timer = Timer(_->cancellation(HTTPError(:TIMEOUT,"request timeout")),milliseconds/1000)
+        ()->close(timer)
     end
 end
 function requestarguments(client,uri,config,method,cancellation,signal)
@@ -243,9 +246,9 @@ function decode(client::HTTPClient,response::HTTPResponse)
 end
 for (name,method,hasbody) in ((:httpget,"GET",false),(:httpdelete,"DELETE",false),(:httppost,"POST",true),(:httpput,"PUT",true),(:httppatch,"PATCH",true))
     if hasbody
-        @eval $name(client::HTTPClient,url,data=nothing;kwargs...) = decode(client,request(client,url,merge(Dict{Symbol,Any}(:method=>$method,:data=>data,:validateStatus=>(status->status<400)),httpoptions(kwargs))))
+        @eval $name(client::HTTPClient,url,data=nothing;kwargs...) = decode(client,request(client,url;method=$method,data,validateStatus=status->status<400,kwargs...))
     else
-        @eval $name(client::HTTPClient,url;kwargs...) = decode(client,request(client,url,merge(Dict{Symbol,Any}(:method=>$method,:validateStatus=>(status->status<400)),httpoptions(kwargs))))
+        @eval $name(client::HTTPClient,url;kwargs...) = decode(client,request(client,url;method=$method,validateStatus=status->status<400,kwargs...))
     end
 end
-httphead(client::HTTPClient,url;kwargs...) = decode(client,request(client,url,merge(Dict{Symbol,Any}(:method=>"HEAD",:responseType=>:headers),httpoptions(kwargs))))
+httphead(client::HTTPClient,url;kwargs...) = decode(client,request(client,url;method="HEAD",responseType=:headers,kwargs...))

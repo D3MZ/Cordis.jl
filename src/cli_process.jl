@@ -1,10 +1,10 @@
 export SupervisorState, Supervisor, supervisorevent, supervise!, hostcommands!, bootstrap,
        WorkerHost, workerstart!, workerexit!, share!, worker_main, startapplication
 
-struct SupervisorState
+struct SupervisorState{S}
     started::Bool
     exiting::Bool
-    shared::Any
+    shared::S
     heartbeat::Float64
     restarts::Int
 end
@@ -34,10 +34,10 @@ mutable struct Supervisor
     autorestart::Bool
     heartbeat_timeout::Float64
     exit_timeout::Float64
-    process::Any
+    process::Union{Nothing,Base.Process}
     stopped::Bool
     environment::Dict{String,String}
-    control::Any
+    control::Union{Nothing,Pipe}
 end
 Supervisor(command::Cmd; autorestart=false, heartbeat_timeout=0.0, exit_timeout=10.0,environment=ENV) =
     Supervisor(command, SupervisorState(), autorestart, Float64(heartbeat_timeout), Float64(exit_timeout), nothing, false,Dict{String,String}(environment),nothing)
@@ -163,19 +163,18 @@ function bootstrap(config=Dict{String,Any}(); components=Component[], importer=n
     (; context=ctx, loader, filesystem)
 end
 
-mutable struct WorkerHost
+mutable struct WorkerHost{O<:IO,E}
     context::Context
-    output::IO
-    exit::Any
+    output::O
+    exit::E
     timeout::Float64
     exiting::Bool
-    heartbeat::Any
-    pending::Any
+    pending::Union{Nothing,Task}
     guard::ReentrantLock
 end
-mutable struct WorkerSignal
+mutable struct WorkerSignal{W<:WorkerHost}
     handle::Ptr{Cvoid}
-    worker::WorkerHost
+    worker::W
     closed::Bool
 end
 function _workersignalcallback(handle::Ptr{Cvoid}, signal::Cint)
@@ -260,7 +259,8 @@ end
 function _workersend!(worker::WorkerHost,type,body=nothing)
     lock(worker.guard) do
         try
-            write(worker.output,JSON3.write(Dict("type"=>type,"body"=>body))*"\n")
+            JSON3.write(worker.output,(;type,body))
+            write(worker.output,'\n')
             flush(worker.output)
         catch error
             error isa Base.IOError && error.code in (Base.UV_EPIPE,Base.UV_ECONNRESET) || rethrow()
@@ -274,12 +274,11 @@ function workerheartbeat!(worker, interval)
         timer = Timer(interval; interval) do _
             worker.exiting || _workersend!(worker, "heartbeat")
         end
-        worker.heartbeat = timer
         () -> close(timer)
     end
 end
 function workerstart!(context::Context; output=stdout, heartbeat_interval=0.0, exit_timeout=10.0, exit=Base.exit, signals=false)
-    worker = WorkerHost(context, output, exit, Float64(exit_timeout), false, nothing, nothing, ReentrantLock())
+    worker = WorkerHost(context, output, exit, Float64(exit_timeout), false, nothing, ReentrantLock())
     provide(context, "std:daemon", worker)
     effect(context, () -> () -> (worker.exiting = true; nothing); label="worker.control")
     signals && workersignals!(worker)

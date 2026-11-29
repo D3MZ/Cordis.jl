@@ -6,14 +6,14 @@ runtask(callback) = schedule(Task(callback))
 mutable struct EffectHandle
     owner::Context
     label::String
-    children::Vector{Any}
+    children::Vector{EffectHandle}
     inverses::Vector{Any}
     active::Bool
     setup::Union{Nothing,Task}
     cleanup::Union{Nothing,Task}
     error::Any
 end
-EffectHandle(owner::Context,label) = EffectHandle(owner,string(label),Any[],Any[],true,nothing,nothing,nothing)
+EffectHandle(owner::Context,label) = EffectHandle(owner,string(label),EffectHandle[],Any[],true,nothing,nothing,nothing)
 
 const DeferredResult = Union{Task,Fiber,EffectHandle}
 isawaitable(value) = value isa DeferredResult
@@ -35,14 +35,14 @@ struct AsyncStages{F}
 end
 asyncstages(producer) = AsyncStages(producer)
 
-struct StageYield
-    value::Any
+struct StageYield{T}
+    value::T
 end
-struct StageDone
-    value::Any
+struct StageDone{T}
+    value::T
 end
-struct StageFailure
-    error::Any
+struct StageFailure{E}
+    error::E
 end
 struct RetiredStage <: Exception end
 
@@ -201,15 +201,17 @@ function supervisesetup!(handle::EffectHandle,setup::Task)
         end
     end
 end
-function effect(context::Context,acquire;label="anonymous")
-    assertactive(context)
-    handle = EffectHandle(context,label)::EffectHandle
+function effect(handle::EffectHandle,acquire)
+    assertactive(handle.owner)
     acquireeffect!(handle,acquire)
-    push!((context.fiber::Fiber).effects,handle)
+    handle.active && push!((handle.owner.fiber::Fiber).effects,handle)
     handle.setup = supervisesetup!(handle,handle.setup)
+    handle.active || (handle.cleanup = finishacquisition!(handle,handle.cleanup))
     handle
 end
+effect(context::Context,acquire;label="anonymous") = effect(EffectHandle(context,label),acquire)
 effect(acquire,context::Context;kwargs...) = effect(context,acquire;kwargs...)
+effect(acquire,handle::EffectHandle) = effect(handle,acquire)
 
 function effectcleanup!(handle::EffectHandle)
     inverses = handle.inverses
@@ -223,6 +225,16 @@ function cleanupaftersetup!(handle,setup)
 end
 schedulecleanup!(handle,::Nothing) = effectcleanup!(handle)
 schedulecleanup!(handle,setup::Task) = istaskdone(setup) ? effectcleanup!(handle) : runtask(() -> cleanupaftersetup!(handle,setup))
+finishacquisition!(handle,::Nothing) = schedulecleanup!(handle,handle.setup)
+function finishacquisition!(handle,cleanup::Task)
+    runtask() do
+        try
+            fetch(cleanup)
+        finally
+            resolvecompletion(schedulecleanup!(handle,handle.setup))
+        end
+    end
+end
 function dispose(handle::EffectHandle)
     if handle.active
         handle.active = false
@@ -255,7 +267,6 @@ function _drain!(fiber::Fiber)
     started = (invokecallback(inverse) for inverse in Iterators.reverse(inverses))
     settlepending(foldl(collectpending,started;init=nothing))
     releasedependencies!(fiber)
-    fiber.epoch = nothing
     nothing
 end
 function _prepareload!(fiber::Fiber)
@@ -333,27 +344,24 @@ settlelifecycle!(::FailedFiber,fiber) = _state!(fiber,:failed)
 settlelifecycle!(::PendingFiber,fiber) = _state!(fiber,:pending)
 issettled(action) = action isa Union{RetainFiber,SettleFiber}
 function runlifecycle!(fiber::Fiber)
-    try
-        action = initialaction(LifecycleState(fiber))
-        while !issettled(action)
-            action = lifecycleexecute!(action,fiber)
-        end
-        settlelifecycle!(action,fiber)
-    finally
-        fiber.task = nothing
+    action = initialaction(LifecycleState(fiber))
+    while !issettled(action)
+        action = lifecycleexecute!(action,fiber)
     end
+    settlelifecycle!(action,fiber)
     nothing
 end
 preparelifecycle!(::LoadEpoch,fiber) = _prepareload!(fiber)
 preparelifecycle!(::UnloadEpoch,fiber) = _state!(fiber,:unloading)
 function launchlifecycle!(action::Union{LoadEpoch,UnloadEpoch},fiber::Fiber)
     task = Task(() -> runlifecycle!(fiber))
+    previous = fiber.task
     fiber.task = task
     try
         preparelifecycle!(action,fiber)
         schedule(task)
     catch
-        fiber.task = nothing
+        fiber.task = previous
         rethrow()
     end
     nothing
@@ -397,10 +405,11 @@ function replaceepoch!(fiber::Fiber;context=fiber.ctx)
 end
 
 function Base.wait(fiber::Fiber)
-    while !isnothing(fiber.task)
+    while isrunning(fiber.task)
         task = fiber.task
         fetch(task)
     end
+    resolvecompletion(fiber.task)
     isnothing(fiber.error) || throw(fiber.error)
     fiber
 end

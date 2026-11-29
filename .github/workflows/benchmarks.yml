@@ -15,6 +15,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: benchmarks-${{ github.ref }}
   cancel-in-progress: true
@@ -54,7 +58,7 @@ jobs:
       - name: Check source format
         id: sourcecheck
         run: julia --startup-file=no benchmark/sourcecheck.jl
-      - name: Build pinned Cordis reference
+      - name: Build pinned Cordis runtime
         id: reference
         run: node benchmark/prepare-reference.mjs 2>&1 | tee benchmark/results/reference.log
       - name: Measure Julia features
@@ -72,6 +76,14 @@ jobs:
         if: always()
         continue-on-error: true
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/kernels.jl 2>&1 | tee benchmark/results/kernels.log
+      - name: Verify concrete state and prepared allocations
+        id: concrete
+        if: always()
+        continue-on-error: true
+        run: |
+          for probe in benchmark/concrete-*.jl; do
+            julia --project=benchmark --startup-file=no --threads=1,0 "$probe"
+          done 2>&1 | tee benchmark/results/concrete.log
       - name: Measure feature ownership
         id: isolation
         if: always()

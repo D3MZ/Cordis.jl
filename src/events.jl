@@ -57,7 +57,7 @@ end
 
 struct FiberHooks{N}
     state::EventState
-    owner::Any
+    owner::Fiber
     name::N
 end
 struct RuntimeHooks{N}
@@ -188,7 +188,7 @@ struct EventChain{H,A,T,S}
     terminal::T
     thisarg::S
 end
-mutable struct EventContinuation{C}
+struct EventContinuation{C}
     chain::C
     index::Int
 end

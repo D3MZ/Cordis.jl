@@ -2,20 +2,43 @@ mutable struct WatchHook{F}
     callback::F
     removed::Bool
 end
-mutable struct FsWatcher
+mutable struct FsWatcher{F}
     fs::FileSystem
     url::Location
-    filter::Any
+    filter::F
     guard::ReentrantLock
-    hooks::Dict{Symbol,Vector{Any}}
+    hooks::@NamedTuple{change::Vector{Any},ready::Vector{Any},error::Vector{Any}}
     ready::Bool
     closed::Bool
     connection::Union{Nothing,FsMount}
     disconnect::Any
-    owner::Any
+    owner::EffectHandle
+    function FsWatcher(fs,location,keep::F,initialmount) where F
+        watcher = new{F}(fs,location,keep,ReentrantLock(),(change=Any[],ready=Any[],error=Any[]),false,false,nothing,nothing,EffectHandle(fs.ctx,"fs.watch"))
+        effect(watcher.owner) do
+            stop = onmountchange(fs) do
+                reroutewatch!(watcher)
+            end
+            try
+                _connectwatch!(watcher,initialmount;initial=true)
+            catch
+                stop()
+                rethrow()
+            end
+            () -> begin
+                lock(watcher.guard) do
+                    watcher.closed = true
+                end
+                stop()
+                _disconnectwatch!(watcher)
+                nothing
+            end
+        end
+        watcher
+    end
 end
-struct WatchSubscription{F}
-    watcher::FsWatcher
+struct WatchSubscription{F,W<:FsWatcher}
+    watcher::W
     event::Symbol
     hook::WatchHook{F}
 end
@@ -128,32 +151,11 @@ function reroutewatch!(watcher)
     end
     nothing
 end
+watchfilter(::Nothing) = Returns(true)
+watchfilter(filter) = createfilter(filter)
 function fswatch(fs::FileSystem, path; filter=nothing)
     location = resolve(fs,path)
-    initialmount = requiremount(fs,location)
-    keep = filter === nothing ? nothing : createfilter(filter)
-    watcher = FsWatcher(fs,location,keep,ReentrantLock(),Dict(name=>Any[] for name in (:change,:ready,:error)),
-        false,false,nothing,nothing,nothing)
-    watcher.owner = effect(fs; label="fs.watch") do
-        stop=onmountchange(fs) do
-            reroutewatch!(watcher)
-        end
-        try
-            _connectwatch!(watcher,initialmount;initial=true)
-        catch
-            stop()
-            rethrow()
-        end
-        () -> begin
-            lock(watcher.guard) do
-                watcher.closed = true
-            end
-            stop()
-            _disconnectwatch!(watcher)
-            nothing
-        end
-    end
-    watcher
+    FsWatcher(fs,location,watchfilter(filter),requiremount(fs,location))
 end
 fswatch(ref::EntryRef; kwargs...) = fswatch(ref.fs,ref;kwargs...)
 dispose(watcher::FsWatcher) = dispose(watcher.owner)
@@ -169,7 +171,7 @@ end
 function notifymemorywatch!(watcher,change)
     try
         names=change.names
-        kept=watcher.filter===nothing || all(position->invokecallback(watcher.filter,join(names[1:position],'/'),position<length(names)),eachindex(names))
+        kept=all(position->invokecallback(watcher.filter,join(names[1:position],'/'),position<length(names)),eachindex(names))
         kept && emit(watcher,:change,change.location)
     catch error
         emit(watcher,:error,error)
@@ -177,8 +179,8 @@ function notifymemorywatch!(watcher,change)
     nothing
 end
 
-mutable struct LocalWatchTree
-    watcher::FsWatcher
+mutable struct LocalWatchTree{W<:FsWatcher}
+    watcher::W
     root::String
     directory::Bool
     guard::ReentrantLock
@@ -191,7 +193,7 @@ function _watchrelative(tree::LocalWatchTree,path::String)
     Sys.iswindows() ? replace(relative,'\\'=>'/') : relative
 end
 function _localkept(tree::LocalWatchTree,path::String,directory::Bool)
-    tree.watcher.filter===nothing || !tree.directory || path==tree.root || invokecallback(tree.watcher.filter,_watchrelative(tree,path),directory)
+    !tree.directory || path==tree.root || invokecallback(tree.watcher.filter,_watchrelative(tree,path),directory)
 end
 function watchstat(path)
     try

@@ -104,11 +104,11 @@ function fsaccess(::LocalFileSystem, location::Location; mode=nothing)
     end
 end
 
-mutable struct LocalRead <: IO
+mutable struct LocalRead{P,R<:Union{Nothing,Int}} <: IO
     handle::Base.Filesystem.File
     location::Location
-    poller::Any
-    remaining::Union{Nothing,Int}
+    poller::P
+    remaining::R
     buffered::Vector{UInt8}
     ended::Bool
     closed::Bool
@@ -117,21 +117,21 @@ Base.isopen(stream::LocalRead) = !stream.closed
 function _localread(stream::LocalRead, count::Int)
     stream.closed || count==0 ? UInt8[] : readlocalhandle!(stream,Vector{UInt8}(undef,count))
 end
-function readlocalhandle!(stream,bytes)
+@inline function readlocaldata!(stream,buffer,count)
     received=Base.UV_EAGAIN
     while received==Base.UV_EAGAIN && !stream.closed
         stream.poller === nothing || wait(stream.poller)
         if !stream.closed
-            received=GC.@preserve bytes ccall(:jl_fs_read,Int32,(Base.OS_HANDLE,Ptr{UInt8},Csize_t),Base.fd(stream.handle),pointer(bytes),length(bytes))
+            received=ccall(:jl_fs_read,Int32,(Base.OS_HANDLE,Ptr{UInt8},Csize_t),Base.fd(stream.handle),buffer,count)
         end
     end
     received=stream.closed ? 0 : received
     received>=0 || throw(filesystemerror(Base.IOError("read",received),stream.location,:read))
-    resize!(bytes,received)
     stream.remaining===nothing || (stream.remaining-=received)
     received==0 && (stream.ended=true)
-    bytes
+    received
 end
+readlocalhandle!(stream,bytes) = resize!(bytes,readlocaldata!(stream,bytes,length(bytes)))
 function Base.eof(stream::LocalRead)
     finished=stream.closed || stream.ended || stream.remaining===0
     probe=!finished && isempty(stream.buffered) && stream.remaining===nothing
@@ -154,7 +154,31 @@ function readlocalrange!(stream,count)
     end
 end
 Base.read(stream::LocalRead) = readall(stream)
-Base.read(stream::LocalRead, ::Type{UInt8}) = isempty(bytes=read(stream, 1)) ? throw(EOFError()) : only(bytes)
+function Base.read(stream::LocalRead, ::Type{UInt8})
+    eof(stream) && throw(EOFError())
+    isempty(stream.buffered) ? readlocalbyte!(stream) : popfirst!(stream.buffered)
+end
+@inline function readlocalbyte!(stream)
+    value = Ref{UInt8}()
+    readlocaldata!(stream,value,1) == 1 || throw(EOFError())
+    value[]
+end
+function Base.readbytes!(stream::LocalRead,bytes::Vector{UInt8},count::Integer=length(bytes);all=true)
+    count >= 0 || throw(ArgumentError("negative read length"))
+    requested = stream.closed || stream.ended ? 0 : Int(count)
+    requested > length(bytes) && resize!(bytes,requested)
+    copied = min(requested,length(stream.buffered))
+    copyto!(bytes,1,stream.buffered,1,copied)
+    deleteat!(stream.buffered,1:copied)
+    while copied < requested && !stream.closed && !stream.ended && stream.remaining !== 0
+        wanted = min(requested-copied,something(stream.remaining,requested))
+        received = GC.@preserve bytes readlocaldata!(stream,pointer(bytes,copied+1),wanted)
+        copied += received
+        all || break
+    end
+    copied
+end
+readstreambytes!(source::LocalRead,bytes::Vector{UInt8},count,all) = readbytes!(source,bytes,count;all)
 function Base.seek(stream::LocalRead, position::Integer)
     stream.remaining === nothing && throw(ArgumentError("special files are not seekable"))
     seek(stream.handle, position)
@@ -283,31 +307,37 @@ function fsrename(::LocalFileSystem, source::Location, destination::Location)
         nothing
     end
 end
+function localcopy!(provider, source, destination, input, target, stats, exclusive, mode)
+    flags = Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_TRUNC
+    exclusive && (flags |= Base.Filesystem.JL_O_EXCL)
+    output = Base.Filesystem.open(target,flags,mode)
+    try
+        targetstats = stat(output)
+        identity = (targetstats.device,targetstats.inode)
+        try
+            _handlechmod(output,target,mode)
+            Base.Filesystem.sendfile(output,input,Int64(0),Int(stats.size))
+            FsWrite(nativeversion(stat(output)))
+        catch
+            close(output)
+            exclusive && sameidentity(provider,destination,identity) && fsremove(provider,destination;force=true)
+            rethrow()
+        end
+    finally
+        close(output)
+    end
+end
 function fscopy(provider::LocalFileSystem, source::Location, destination::Location;
                 recursive=false, dereference=false, exclusive=false, atomic=false, mode=nothing)
     atomic && throw(FsError(:NotSupported,destination,"atomic local copies compose through staging"))
     _localcall(destination,:copy) do target
-        sourcepath = localpath(source)
-        input = Base.Filesystem.open(sourcepath,Base.Filesystem.JL_O_RDONLY)
-        output = nothing
-        identity = nothing
-        complete = false
+        input = Base.Filesystem.open(localpath(source),Base.Filesystem.JL_O_RDONLY)
         try
             stats = stat(input)
             isfile(stats) || throw(FsError(isdir(stats) ? :IsADirectory : :NotSupported,source,"native copying requires a regular file"))
-            flags = Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_TRUNC
-            exclusive && (flags |= Base.Filesystem.JL_O_EXCL)
-            output = Base.Filesystem.open(target,flags,something(mode,stats.mode & 0o7777))
-            targetstats = stat(output)
-            identity = (targetstats.device,targetstats.inode)
-            _handlechmod(output,target,something(mode,stats.mode & 0o7777))
-            Base.Filesystem.sendfile(output,input,Int64(0),Int(stats.size))
-            complete = true
-            FsWrite(nativeversion(stat(output)))
+            localcopy!(provider,source,destination,input,target,stats,exclusive,something(mode,stats.mode & 0o7777))
         finally
             close(input)
-            output === nothing || close(output)
-            complete || !exclusive || !sameidentity(provider,destination,identity) || fsremove(provider,destination;force=true)
         end
     end
 end

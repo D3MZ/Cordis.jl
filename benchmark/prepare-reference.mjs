@@ -17,4 +17,4 @@ const actual = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: referenceRoot, 
 if (actual !== inventory.reference_commit) throw new Error(`Reference revision mismatch: ${actual}`);
 const yarn = ['exec', '--yes', '--package=@yarnpkg/cli-dist@4.14.1', '--', 'yarn'];
 run('npm', [...yarn, 'install', '--immutable']);
-run('npm', [...yarn, 'build']);
+run('npm', [...yarn, 'yakumo', 'esbuild']);

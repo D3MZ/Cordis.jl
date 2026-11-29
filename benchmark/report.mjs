@@ -102,7 +102,7 @@ if (process.env.GITHUB_ACTIONS === 'true') {
   let steps;
   try { steps = JSON.parse(process.env.CORDIS_BENCHMARK_STEPS ?? 'null'); }
   catch (error) { errors.push('Workflow outcomes: ' + error.message); }
-  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'isolation', 'architecture', 'paper', 'substitution', 'ownershipreview', 'evidencechecks', 'statisticschecks']) {
+  for (const name of ['sourcecheck', 'reference', 'julia', 'cordis', 'kernels', 'concrete', 'isolation', 'architecture', 'paper', 'substitution', 'ownershipreview', 'evidencechecks', 'statisticschecks']) {
     if (steps?.[name]?.outcome !== 'success') errors.push('Workflow step did not succeed: ' + name);
   }
 }

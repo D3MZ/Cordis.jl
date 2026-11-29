@@ -38,6 +38,19 @@ const corruptions = [
     const source = fixture.review.findings.find(row => row.id === 'command-construction');
     for (const key of ['file', 'definition', 'root', 'fields', 'operation']) fixture.review.findings[0][key] = source[key];
   }],
+  ['erased command owner type', fixture => fixture.architecture.type_ownership.find(row => row.name === 'CommandSpec').fields.owner = 'Any'],
+  ['erased command handle type', fixture => fixture.architecture.type_ownership.find(row => row.name === 'CommandSpec').fields.handle = 'Any'],
+  ['missing command inner constructor', fixture => fixture.architecture.type_ownership.find(row => row.name === 'CommandSpec').inner_constructor = false],
+  ['missing command handle construction', fixture => {
+    const constructor = fixture.architecture.definitions.find(row => row.name === 'CommandSpec');
+    constructor.references = constructor.references.filter(name => name !== 'EffectHandle');
+  }],
+  ['uninitialized command handle', fixture => {
+    const finding = fixture.review.findings.find(row => row.id === 'command-construction');
+    finding.observation.handle_initialized = false;
+    finding.expected.handle_initialized = false;
+  }],
+  ['command handle assigned later', fixture => fixture.architecture.field_ownership.push({ file: 'src/cli.jl', definition: 'CommandSpec', root: 'command', fields: ['handle'], operation: '=' })],
   ['invented baseline categories', fixture => fixture.review.baseline.analysis_limit_counts.untyped_argument = 0],
   ['failed assertions', fixture => fixture.substitution.tests.failed = 1],
 ];

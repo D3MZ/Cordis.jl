@@ -480,7 +480,7 @@ function registerloader!(cases)
     cases["L20"]=(run=()->_hmrfixture() do loader,ctx,coordinator,path,directory
         _componentfile(path,2)
         result=reload!(coordinator,[path])
-        Any[length(result.settled),all(fiber->isnothing(fiber.task),result.settled),service(ctx,"value";managed=false)]
+        Any[length(result.settled),all(fiber->!Cordis.lifecycle(fiber).running,result.settled),service(ctx,"value";managed=false)]
     end,expected=Any[1,true,2])
 
     cases["L21"]=(run=()->_hmrfixture() do loader,ctx,coordinator,path,directory

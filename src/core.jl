@@ -23,20 +23,20 @@ Realm(label="") = Realm(Threads.atomic_add!(_realm_counter,UInt64(1))+UInt64(1),
 @inline invokecallback(callback,args...;kwargs...) = Base.tls_world_age() == Base.get_world_counter() ? callback(args...;kwargs...) : Base.invokelatest(callback,args...;kwargs...)
 const _entry = invokecallback
 
-mutable struct Implementation{F}
-    component::Any
+struct Implementation{F,C}
+    component::C
     fibers::Vector{F}
 end
 mutable struct Runtime
     counter::UInt64
     bindingcounter::UInt64
-    bindings::Dict{Any,Any}
+    bindings::Dict{Realm,Any}
     properties::Dict{String,Any}
     implementations::IdDict{Any,Implementation}
     aliases::IdDict{Any,Any}
     attachments::IdDict{Any,Any}
 end
-Runtime() = Runtime(0,0,Dict{Any,Any}(),Dict{String,Any}(),IdDict{Any,Implementation}(),IdDict{Any,Any}(),IdDict{Any,Any}())
+Runtime() = Runtime(0,0,Dict{Realm,Any}(),Dict{String,Any}(),IdDict{Any,Implementation}(),IdDict{Any,Any}(),IdDict{Any,Any}())
 
 mutable struct Context
     runtime::Runtime
@@ -67,8 +67,8 @@ mutable struct Binding
     ctx::Context
     value::Any
     check::Any
-    realm::Any
-    dependents::IdDict{Any,Nothing}
+    realm::Realm
+    dependents::Base.IdSet{Any}
     drained::Base.Event
     withdrawn::Bool
 end
@@ -86,7 +86,8 @@ mutable struct Fiber
     target::Any
     epoch::Any
     candidate::Dict{String,Binding}
-    committed::Union{Nothing,Dict{String,Binding}}
+    committed::Dict{String,Binding}
+    iscommitted::Bool
     provisions::Vector{Binding}
     effects::Vector{Any}
     task::Union{Nothing,Task}
@@ -121,7 +122,7 @@ end
 
 function Context()
     context = Context(Runtime(),nothing,nothing,Dict{String,Any}(),Dict{String,Any}(),Dict{Symbol,Any}(),nothing)
-    context.fiber = Fiber(0,context,context,nothing,nothing,nothing,Dict{String,Any}(),:active,0,(UInt64(0),),(UInt64(0),),Dict{String,Binding}(),Dict{String,Binding}(),Binding[],Any[],nothing,nothing,nothing,nothing,nothing,nothing)
+    context.fiber = Fiber(UInt64(0),context,context,nothing,nothing,nothing,Dict{String,Any}(),:active,UInt64(0),(UInt64(0),),(UInt64(0),),Dict{String,Binding}(),Dict{String,Binding}(),true,Binding[],Any[],nothing,nothing,nothing,nothing,nothing,nothing)
     eventdefaults!(context,defaultlisteners())
     context
 end
@@ -172,7 +173,7 @@ servicefilter(context::Context,name) = let key=string(name)
     target -> _realm(target,key) == _realm(context,key)
 end
 definitioncontext(context) = something(context.definition,context)
-function isolate(context::Context,name,label=Realm(name))
+function isolate(context::Context,name,label::Realm=Realm(name))
     scope = derive(context)::Context
     scope.realms[string(name)] = label
     scope
@@ -201,7 +202,6 @@ function localprovision(fiber,name,realm)
 end
 inheritable(::Nothing,owner,name) = false
 inheritable(context::Context,owner,name) = context === owner || (!haskey(context.realms,name) && inheritable(context.parent,owner,name))
-committedbinding(::Nothing,name) = nothing
 committedbinding(bindings::AbstractDict,name) = get(bindings,name,nothing)
 parentadmission(::Nothing,parent,name,realm) = nothing
 Base.@nospecializeinfer parentadmission(@nospecialize(component),parent,name,realm) = locateadmission(parent,name,realm)
@@ -273,7 +273,7 @@ function newbinding!(context::Context,key,value,check)
     context.runtime.bindingcounter += 1
     drained = Base.Event()
     notify(drained)
-    Binding(context.runtime.bindingcounter,key,context,value,check,realm,IdDict{Any,Nothing}(),drained,false)
+    Binding(context.runtime.bindingcounter,key,context,value,check,realm,Base.IdSet{Any}(),drained,false)
 end
 function publishbinding!(context::Context,key,value,check)
     declareservice!(context,key)
@@ -284,9 +284,7 @@ function publishbinding!(context::Context,key,value,check)
     binding
 end
 ispublished(binding) = get(binding.ctx.runtime.bindings,binding.realm,nothing) === binding
-bindingvalues(::Nothing) = ()
-bindingvalues(bindings::AbstractDict) = values(bindings)
-iscommitted(fiber) = !isnothing(fiber.committed)
+iscommitted(fiber) = fiber.iscommitted
 awaitdependents(binding) = wait(binding.drained)
 awaitprovisions(fiber) = foreach(awaitdependents,copy(fiber.provisions))
 function releasedependency!(binding::Binding,fiber)
@@ -296,18 +294,19 @@ function releasedependency!(binding::Binding,fiber)
 end
 function acquiredependency!(binding::Binding,fiber)
     reset(binding.drained)
-    binding.dependents[fiber] = nothing
+    push!(binding.dependents,fiber)
     nothing
 end
 function commitdependencies!(fiber::Fiber)
-    fiber.committed = copy(fiber.candidate)
-    dependencies = Iterators.filter(binding -> binding.ctx.fiber !== fiber,values(fiber.committed))
-    foreach(binding -> acquiredependency!(binding,fiber),dependencies)
+    merge!(empty!(fiber.committed),fiber.candidate)
+    fiber.iscommitted = true
+    foreach(binding -> binding.ctx.fiber === fiber || acquiredependency!(binding,fiber),values(fiber.committed))
     nothing
 end
 function releasedependencies!(fiber::Fiber)
-    foreach(binding -> releasedependency!(binding,fiber),bindingvalues(fiber.committed))
-    fiber.committed = nothing
+    foreach(binding -> releasedependency!(binding,fiber),values(fiber.committed))
+    empty!(fiber.committed)
+    fiber.iscommitted = false
     nothing
 end
 availabilitychanged!(fiber) = foreach(binding -> notifyrealm!(fiber.ctx,binding.name,binding.realm),Iterators.filter(ispublished,fiber.provisions))
@@ -449,10 +448,10 @@ function Base.setproperty!(value::BoundService,key::Symbol,item)
     end
 end
 
-extendservice(value::T;properties...) where T = T((get(properties,key,getfield(value,key)) for key in fieldnames(T))...)
+extendservice(value::T;properties...) where T = T(map(key -> get(properties,key,getfield(value,key)),fieldnames(T))...)
 extendservice(value::BoundService;properties...) = BoundService(extendservice(value.value;properties...),value.context,value.name)
 invocation(context::Context,name) = service(context,name)
-bind(context::Context,callback) = (args...;kwargs...) -> callback((scoped(arg,context) for arg in args)...;kwargs...)
+bind(context::Context,callback) = (args...;kwargs...) -> callback(map(Base.Fix2(scoped,context),args)...;kwargs...)
 
 initialize(value) = nothing
 initializerresult(callback,context,config) = applicable(callback,context,config) ? callback(context,config) : callback(context)
@@ -477,7 +476,7 @@ Base.@nospecializeinfer implementation!(runtime,@nospecialize(component)) = get!
 function newfiber!(context::Context,implementation::Implementation{Fiber},requirements,config,onconfig,ondispose,transform)
     context.runtime.counter += 1
     child = derive(context)::Context
-    fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,0,nothing,nothing,Dict{String,Binding}(),nothing,Binding[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
+    fiber = Fiber(context.runtime.counter,child,context,implementation.component,implementation,config,copy(requirements),:pending,UInt64(0),nothing,nothing,Dict{String,Binding}(),Dict{String,Binding}(),false,Binding[],Any[],nothing,nothing,nothing,onconfig,ondispose,transform)
     child.fiber = fiber
     push!(implementation.fibers,fiber)
     indexfiber!(fiber)
@@ -647,22 +646,22 @@ function transfer!(fiber::Fiber,parent::Context)
     reconcile!(fiber)
 end
 
-struct ScopeChange
+struct ScopeChange{R,I,O,P}
     parent::Context
-    realms::Union{Missing,Tuple{Vararg{Pair{String,Any}}}}
-    interceptions::Union{Missing,Tuple{Vararg{Pair{String,Any}}}}
-    owner::Union{Nothing,Fiber}
-    provider::Union{Nothing,Fiber}
+    realms::R
+    interceptions::I
+    owner::O
+    provider::P
 end
 scopeentries(::Missing) = missing
-scopeentries(entries) = Tuple(Pair{String,Any}(string(key),value) for (key,value) in entries)
-scopeentries(entries::Union{AbstractDict,NamedTuple}) = Tuple(Pair{String,Any}(string(key),value) for (key,value) in pairs(entries))
+scopeentries(entries) = Tuple(string(key) => value for (key,value) in entries)
+scopeentries(entries::Tuple) = map(pair -> string(first(pair)) => last(pair),entries)
+scopeentries(entries::NamedTuple) = map((key,value) -> string(key) => value,keys(entries),values(entries))
 ScopeChange(parent::Context;realms=missing,interceptions=missing,owner=nothing,provider=nothing) = ScopeChange(parent,scopeentries(realms),scopeentries(interceptions),owner,provider)
 liveowner(::Nothing) = false
 liveowner(fiber::Fiber) = !isnothing(lifecycle(fiber).uid)
 function detachscopeowner!(owner::Fiber)
     leak(owner.parent,owner.ownerhandle)
-    owner.ownerhandle = nothing
     nothing
 end
 function rebindscope!(context::Context,parent::Context,owner)
@@ -717,7 +716,7 @@ function movebinding!(binding::Binding,context::Context,key,previous,realm)
     notifyrealm!(context,key,previous)
     nothing
 end
-function remap!(context::Context,name,realm)
+function remap!(context::Context,name,realm::Realm)
     key = string(name)
     previous = _realm(context,key)
     context.realms[key] = realm

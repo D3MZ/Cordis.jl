@@ -29,8 +29,8 @@ function reloadunits(oldgraph::ModuleGraph, newgraph::ModuleGraph, components, c
     end
     units
 end
-struct ReloadRequest
-    operation::Any
+struct ReloadRequest{F}
+    operation::F
     completion::Channel{Any}
 end
 const _reloadscope = Base.ScopedValues.ScopedValue{Any}(nothing)
@@ -39,8 +39,8 @@ mutable struct ReloadWatchState
     deadline::Float64
     task::Union{Nothing,Task}
 end
-mutable struct ReloadCoordinator
-    loader::Any
+mutable struct ReloadCoordinator{L}
+    loader::L
     queue::Channel{ReloadRequest}
     worker::Task
     retry::Set{String}
@@ -48,7 +48,13 @@ mutable struct ReloadCoordinator
     stopped::Bool
     watchers::Vector{Any}
     watchstate::Base.Lockable{ReloadWatchState,ReentrantLock}
-    lastresult::Any
+    function ReloadCoordinator(loader::L, queue, state) where L
+        coordinator = new{L}(loader, queue)
+        coordinator.retry, coordinator.active, coordinator.stopped = Set{String}(), false, false
+        coordinator.watchers, coordinator.watchstate = Any[], state
+        coordinator.worker = runtask(() -> foreach(request -> put!(request.completion, reloadcompletion(coordinator, request)), queue))
+        coordinator
+    end
 end
 function reloadcompletion(coordinator, request)
     try
@@ -67,8 +73,7 @@ end
 function ReloadCoordinator(loader::Loader; watch=false, files=["**/*.jl", "**/Project.toml", "**/Manifest.toml"], debounce=0.1)
     queue = Channel{ReloadRequest}(32)
     state = Base.Lockable(ReloadWatchState(Set{String}(), 0.0, nothing))
-    coordinator = ReloadCoordinator(loader, queue, Task(() -> nothing), Set{String}(), false, false, Any[], state, nothing)
-    coordinator.worker = runtask(() -> foreach(request -> put!(request.completion, reloadcompletion(coordinator, request)), queue))
+    coordinator = ReloadCoordinator(loader, queue, state)
     effect(contextof(loader), () -> () -> stop!(coordinator); label="loader.reload")
     if watch
         filesystem = service(contextof(loader), "std:fs"; strict=false, managed=false)
@@ -85,7 +90,7 @@ function reloadwatchbatch!(state, now)
 end
 function reloadwatched!(coordinator, roots)
     try
-        coordinator.lastresult = reload!(coordinator, roots)
+        reload!(coordinator, roots)
     catch error
         reporterror!(coordinator.loader, error)
     end
@@ -150,7 +155,7 @@ function commitreloadunits!(coordinator, previous, attempts, requests, units, ca
     aborted, settled = Any[], Fiber[]
     empty!(coordinator.retry)
     for unit in units
-        failure = findfirst(root -> !isnothing(attempts[root].error), unit)
+        failure = findfirst(root -> attempts[root] isa GenerationFailure, unit)
         if isnothing(failure)
             replacements = [ModuleReplacement(root, get(requests, root, root), attempts[root].component) for root in unit]
             append!(settled, commitmodules!(coordinator.loader, previous, replacements))

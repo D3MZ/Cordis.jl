@@ -1,4 +1,6 @@
-public OwnedRead, RangeRead, readall, materializebytes
+public OwnedRead, RangeRead, readall, materializebytes, readstreambytes!
+
+const _EMPTY_OWNED_BYTES = UInt8[]
 
 mutable struct OwnedRead <: IO
     bytes::Vector{UInt8}
@@ -18,7 +20,7 @@ end
 function takeowned!(stream::OwnedRead)
     result=stream.bytes
     stream.offset=length(result)
-    stream.bytes=UInt8[]
+    stream.bytes=_EMPTY_OWNED_BYTES
     result
 end
 function readownedrange!(stream::OwnedRead,count)
@@ -34,45 +36,65 @@ function Base.read(stream::OwnedRead,::Type{UInt8})
     stream.bytes[stream.offset]
 end
 Base.seek(stream::OwnedRead,position::Integer) = (position >= 0 || throw(ArgumentError("negative seek"));stream.offset=position;stream)
-Base.close(stream::OwnedRead) = (stream.closed=true;stream.bytes=UInt8[];nothing)
+Base.close(stream::OwnedRead) = (stream.closed=true;stream.bytes=_EMPTY_OWNED_BYTES;nothing)
 
-mutable struct FileReadStream <: IO
-    source::Union{IO,Exception}
+function Base.readbytes!(stream::OwnedRead,bytes::AbstractVector{UInt8},count::Integer=length(bytes);all=true)
+    count >= 0 || throw(ArgumentError("negative read length"))
+    copied = stream.closed ? 0 : min(Int(count),max(length(stream.bytes)-stream.offset,0))
+    copied > length(bytes) && resize!(bytes,copied)
+    copyto!(bytes,1,stream.bytes,min(stream.offset,length(stream.bytes))+1,copied)
+    stream.offset += copied
+    copied
+end
+
+mutable struct FileReadStream{S<:Union{IO,Exception}} <: IO
+    source::S
     closed::Bool
 end
 Base.isopen(stream::FileReadStream) = !stream.closed
 function _readsource(stream::FileReadStream)
     stream.closed && throw(ArgumentError("stream is closed"))
-    stream.source isa Exception && throw(stream.source)
-    stream.source
+    streamsource(stream.source)
 end
+streamsource(source::IO) = source
+streamsource(error::Exception) = throw(error)
 Base.eof(stream::FileReadStream) = stream.closed || eof(_readsource(stream))
 Base.read(stream::FileReadStream, count::Integer) = read(_readsource(stream), count)
 Base.read(stream::FileReadStream, ::Type{UInt8}) = read(_readsource(stream), UInt8)
 function Base.readbytes!(stream::FileReadStream,bytes::AbstractVector{UInt8},count::Integer=length(bytes);all=true)
-    count>=0 || throw(ArgumentError("negative read length"))
-    count>length(bytes) && resize!(bytes,count)
-    source=_readsource(stream);copied=0
-    while copied<count
-        chunk=read(source,count-copied)
+    count >= 0 || throw(ArgumentError("negative read length"))
+    readstreambytes!(_readsource(stream),bytes,count,all)
+end
+function readstreambytes!(source::IO,bytes,count,all)
+    count >= 0 || throw(ArgumentError("negative read length"))
+    count > length(bytes) && resize!(bytes,count)
+    copied = 0
+    while copied < count
+        chunk = read(source,count-copied)
         isempty(chunk) && break
-        copyto!(bytes,copied+1,chunk,1,length(chunk));copied+=length(chunk)
+        copyto!(bytes,copied+1,chunk,1,length(chunk))
+        copied += length(chunk)
         all || break
     end
     copied
 end
+readstreambytes!(source::Base.GenericIOBuffer,bytes,count,all) = readbytes!(source,bytes,count)
+readstreambytes!(source::Union{OwnedRead,IOStream},bytes,count,all) = readbytes!(source,bytes,count;all)
 function Base.close(stream::FileReadStream)
     if !stream.closed
         stream.closed=true
-        stream.source isa IO && close(stream.source)
+        closestream(stream.source)
     end
     nothing
 end
 
-mutable struct RangeRead <: IO
-    source::IO
+closestream(source::IO) = close(source)
+closestream(::Exception) = nothing
+
+mutable struct RangeRead{I<:IO,R<:Union{Nothing,Int}} <: IO
+    source::I
     skip::Int
-    remaining::Union{Nothing,Int}
+    remaining::R
     closed::Bool
 end
 RangeRead(source::IO,skip::Int,remaining::Union{Nothing,Int}) = RangeRead(source,skip,remaining,false)
@@ -110,12 +132,27 @@ function readrange!(stream,count)
     stream.remaining === 0 && close(stream.source)
     bytes
 end
-Base.read(stream::RangeRead, ::Type{UInt8}) = isempty(bytes = read(stream, 1)) ? throw(EOFError()) : only(bytes)
+function Base.read(stream::RangeRead, ::Type{UInt8})
+    eof(stream) && throw(EOFError())
+    value = read(stream.source,UInt8)
+    stream.remaining === nothing || (stream.remaining -= 1)
+    stream.remaining === 0 && close(stream.source)
+    value
+end
+function Base.readbytes!(stream::RangeRead,bytes::AbstractVector{UInt8},count::Integer=length(bytes);all=true)
+    count >= 0 || throw(ArgumentError("negative read length"))
+    requested = eof(stream) ? 0 : min(Int(count),something(stream.remaining,count))
+    copied = requested == 0 ? 0 : readstreambytes!(stream.source,bytes,requested,all)
+    stream.remaining === nothing || (stream.remaining -= copied)
+    stream.remaining === 0 && close(stream.source)
+    copied
+end
+readstreambytes!(source::RangeRead,bytes,count,all) = readbytes!(source,bytes,count;all)
 Base.close(stream::RangeRead) = (stream.closed = true; close(stream.source); nothing)
 
-mutable struct TailRead <: IO
-    source::IO
-    range::ByteSlice
+mutable struct TailRead{I<:IO,R<:ByteSlice} <: IO
+    source::I
+    range::R
     pending::Vector{UInt8}
     ready::Vector{UInt8}
     initialized::Bool
@@ -193,7 +230,11 @@ function Base.read(stream::TailRead, count::Integer)
     deleteat!(stream.ready, 1:available)
     result
 end
-Base.read(stream::TailRead, ::Type{UInt8}) = isempty(bytes = read(stream, 1)) ? throw(EOFError()) : only(bytes)
+function Base.read(stream::TailRead, ::Type{UInt8})
+    _tailfill!(stream,1)
+    isempty(stream.ready) && throw(EOFError())
+    popfirst!(stream.ready)
+end
 Base.close(stream::TailRead) = (stream.closed = true; empty!(stream.pending); empty!(stream.ready); close(stream.source); nothing)
 
 function _slicestream(source::IO, range::ByteSlice)

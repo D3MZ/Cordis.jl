@@ -12,15 +12,15 @@ MemoryDirectory() = MemoryDirectory(Dict{String,MemoryEntry}(), time())
 _entrytype(::MemoryFile) = :file
 _entrytype(::MemoryDirectory) = :directory
 
-mutable struct MemoryFileSystem <: FsProvider
+mutable struct MemoryFileSystem{I} <: FsProvider
     guard::ReentrantLock
     roots::Dict{String,MemoryDirectory}
     revision::UInt64
-    initial::Any
+    initial::I
     initialized::Set{String}
     subscriptions::Vector{Any}
 end
-MemoryFileSystem(; files=Dict()) = MemoryFileSystem(ReentrantLock(), Dict{String,MemoryDirectory}(), 0,
+MemoryFileSystem(; files=Dict()) = MemoryFileSystem(ReentrantLock(), Dict{String,MemoryDirectory}(), UInt64(0),
     files, Set{String}(), Any[])
 function MemoryFileSystem(ctx::Context; files=Dict(), prefix="memory:")
     provider = MemoryFileSystem(; files)

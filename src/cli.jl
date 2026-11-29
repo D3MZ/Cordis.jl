@@ -7,36 +7,30 @@ struct CLIToken
     quoted::Bool
 end
 
-mutable struct TokenStream
-    source::String
+mutable struct TokenStream{S}
+    source::S
     position::Int
-    argv::Union{Nothing,Vector{String}}
     pushed::Vector{CLIToken}
 end
-TokenStream(source::AbstractString) = TokenStream(String(source), firstindex(source), nothing, CLIToken[])
-TokenStream(argv::AbstractVector{<:AbstractString}) = TokenStream("", 1, String.(argv), CLIToken[])
+TokenStream(source::AbstractString) = TokenStream(String(source), firstindex(source), CLIToken[])
+TokenStream(argv::AbstractVector{<:AbstractString}) = TokenStream([CLIToken(String(value),false) for value in argv], 1, CLIToken[])
 const _cliquotes=Dict('"'=>'"', '\''=>'\'', '“'=>'”', '‘'=>'’')
 
-function tokenposition(source, position)
+function tokenposition(source::AbstractString, position)
     while position <= lastindex(source) && isspace(source[position])
         position = nextind(source, position)
     end
     position
 end
+tokenposition(source::AbstractVector, position) = position
 function Base.isempty(input::TokenStream)
-    if isempty(input.pushed)
-        if isnothing(input.argv)
-            input.position = tokenposition(input.source, input.position)
-        end
-        endpoint = isnothing(input.argv) ? lastindex(input.source) : length(input.argv)
-        input.position > endpoint
-    else
-        false
-    end
+    input.position = tokenposition(input.source, input.position)
+    isempty(input.pushed) && input.position > lastindex(input.source)
 end
 function stringtoken(source, position)
-    delimiter = get(_cliquotes, source[position], nothing)
-    quoted = !isnothing(delimiter)
+    opening = source[position]
+    quoted = haskey(_cliquotes, opening)
+    delimiter = get(_cliquotes, opening, opening)
     start = quoted ? nextind(source, position) : position
     finish = start
     complete = false
@@ -49,37 +43,31 @@ function stringtoken(source, position)
     following = finish > lastindex(source) ? finish : nextind(source, finish)
     (; token=CLIToken(content, quoted), position=tokenposition(source, following))
 end
-function nexttoken!(input::TokenStream)
-    if !isempty(input.pushed)
-        pop!(input.pushed)
-    elseif isempty(input)
-        nothing
-    elseif isnothing(input.argv)
-        result = stringtoken(input.source, input.position)
-        input.position = result.position
-        result.token
-    else
-        token = CLIToken(input.argv[input.position], false)
-        input.position += 1
-        token
-    end
+function sourcetoken!(input::TokenStream{String})
+    result = stringtoken(input.source, input.position)
+    input.position = result.position
+    result.token
 end
+@inline function sourcetoken!(input::TokenStream{Vector{CLIToken}})
+    token = input.source[input.position]
+    input.position += 1
+    token
+end
+@inline nexttoken!(input::TokenStream) = !isempty(input.pushed) ? pop!(input.pushed) : isempty(input) ? nothing : sourcetoken!(input)
 pushtoken!(input::TokenStream, token::CLIToken) = (push!(input.pushed, token); input)
-function drain!(input::TokenStream)
-    if isnothing(input.argv)
-        prefix = join((token.quoted ? "\"$(token.content)\" " : token.content * " " for token in reverse(input.pushed)))
-        empty!(input.pushed)
-        suffix = input.position > lastindex(input.source) ? "" : input.source[input.position:end]
-        input.position = ncodeunits(input.source) + 1
-        prefix * suffix
-    else
-
-        value = join(input.argv[input.position:end], ' ')
-        input.position = length(input.argv) + 1
-        value
-    end
+function drain!(input::TokenStream{String})
+    prefix = join((token.quoted ? "\"$(token.content)\" " : token.content * " " for token in reverse(input.pushed)))
+    empty!(input.pushed)
+    suffix = input.position > lastindex(input.source) ? "" : input.source[input.position:end]
+    input.position = ncodeunits(input.source) + 1
+    prefix * suffix
 end
-Base.iterate(input::TokenStream, state=nothing) = isempty(input) ? nothing : (nexttoken!(input), nothing)
+function drain!(input::TokenStream{Vector{CLIToken}})
+    value = join((token.content for token in @view(input.source[input.position:end])), ' ')
+    input.position = length(input.source) + 1
+    value
+end
+Base.iterate(input::TokenStream, state=()) = isempty(input) ? nothing : (nexttoken!(input), ())
 
 struct CLIParser{F}
     parse::F
@@ -88,18 +76,18 @@ struct CLIParser{F}
 end
 CLIParser(parse; greedy=false, numeric=false) = CLIParser(parse, greedy, numeric)
 
-struct ParameterSpec
+struct ParameterSpec{P<:CLIParser}
     name::String
-    parser::Any
+    parser::P
     required::Bool
     variadic::Bool
 end
-struct OptionSpec
+struct OptionSpec{P<:Union{Nothing,ParameterSpec},D}
     names::Vector{String}
     source::String
     description::String
-    parameter::Union{Nothing,ParameterSpec}
-    default::Any
+    parameter::P
+    default::D
     hidden::Bool
 end
 
@@ -110,19 +98,33 @@ end
 CLISyntaxError(message) = CLISyntaxError(message, "")
 Base.showerror(io::IO, error::CLISyntaxError) = print(io, error.message)
 
-mutable struct CommandSpec
+mutable struct CommandSpec{P<:Tuple,F,O}
     name::String
     description::String
-    parameters::Vector{ParameterSpec}
+    parameters::P
     options::Vector{OptionSpec}
     optionindex::Dict{String,OptionSpec}
     aliases::Dict{String,Any}
-    action::Any
+    action::F
     hidden::Bool
     unknown_options::Bool
     negative_options::Bool
-    owner::Any
-    handle::Any
+    owner::O
+    handle::EffectHandle
+    function CommandSpec(name, description, parameters::P, action::F, hidden, unknown_options, negative_options, owner::O) where {P<:Tuple,F,O}
+        command = new{P,F,O}(name, description, parameters, OptionSpec[], Dict{String,OptionSpec}(), Dict{String,Any}(), action, hidden, unknown_options, negative_options, owner, EffectHandle(owner.ctx,"cli.command"))
+        effect(command.handle) do
+            push!(owner.commands, command)
+            owner.aliases[name] = command
+            () -> begin
+                filter!(!=(command), owner.commands)
+                foreach(alias -> get(owner.aliases, alias, nothing) === command && delete!(owner.aliases, alias), keys(command.aliases))
+                get(owner.aliases, name, nothing) === command && delete!(owner.aliases, name)
+                nothing
+            end
+        end
+        command
+    end
 end
 
 mutable struct CLI
@@ -134,13 +136,13 @@ mutable struct CLI
 end
 
 function clinumber(source)
-    value = tryparse(Float64, source)
-    !isnothing(value) && isfinite(value) || throw(CLISyntaxError("invalid number"))
+    value = parse(Float64, source)
+    isfinite(value) || throw(CLISyntaxError("invalid number"))
     value
 end
 function cliinteger(source, name, predicate)
-    value = tryparse(Float64, source)
-    !isnothing(value) && isfinite(value) && isinteger(value) && predicate(value) || throw(CLISyntaxError("invalid $name"))
+    value = parse(Float64, source)
+    isinteger(value) && predicate(value) || throw(CLISyntaxError("invalid $name"))
     Int(value)
 end
 function CLI(ctx::Context=Context(); name="cordis")
@@ -182,17 +184,7 @@ function registercommand!(cli::CLI, declaration::AbstractString, action=(argumen
                           description="", hidden=false, aliases=String[], unknown_options=false, negative_options=false)
     matched = match(r"^([^\s<\[]*)(.*)$"s, declaration)
     name = _cliname(matched.captures[1])
-    command = CommandSpec(name, String(description), parameters(cli, matched.captures[2]), OptionSpec[],
-        Dict{String,OptionSpec}(), Dict{String,Any}(name => nothing), action, hidden, unknown_options, negative_options, cli, nothing)
-    command.handle = effect(cli.ctx, () -> begin
-        push!(cli.commands, command)
-        cli.aliases[name] = command
-        () -> begin
-            filter!(!=(command), cli.commands)
-            foreach(alias -> get(cli.aliases, alias, nothing) === command && delete!(cli.aliases, alias), keys(command.aliases))
-            nothing
-        end
-    end; label="cli.command")
+    command = CommandSpec(name, String(description), Tuple(parameters(cli, matched.captures[2])), action, hidden, unknown_options, negative_options, cli)
     foreach(alias -> alias!(command, alias), aliases)
     command
 end
@@ -252,7 +244,7 @@ end
 
 function parseparameter(parameter::ParameterSpec, source)
     try
-        invokecallback(parameter.parser.parse, source)
+        parameter.parser.parse(source)
     catch error
         throw(error isa CLISyntaxError ? error : CLISyntaxError("invalid $(parameter.name): $source"))
     end
@@ -352,8 +344,9 @@ function optiondefaults!(command, options, supplied)
     end
     options
 end
-function parsecommand(command::CommandSpec, input::TokenStream; arguments=Any[], options=Dict{String,Any}())
-    arguments, options = copy(arguments), Dict{String,Any}(options)
+function parsecommandatworld(command::CommandSpec, input::TokenStream; arguments=(), options=())
+    arguments, options = collect(Any,arguments), Dict{String,Any}(options)
+    sizehint!(arguments,length(command.parameters))
     supplied = Dict{String,Any}()
     pending = true
     while pending && !isempty(input)
@@ -363,6 +356,7 @@ function parsecommand(command::CommandSpec, input::TokenStream; arguments=Any[],
     optiondefaults!(command, options, supplied)
     (; arguments, options, command)
 end
+parsecommand(command::CommandSpec,input::TokenStream;kwargs...) = invokecallback(parsecommandatworld,command,input;kwargs...)
 parsecommand(command::CommandSpec, input; kwargs...) = parsecommand(command, TokenStream(input); kwargs...)
 
 function resolvecommand(cli::CLI, input::TokenStream)
@@ -392,7 +386,7 @@ function executecommand(cli, stream, arguments, options, decorate)
         waterfall(cli.ctx, "cli/error", error.command, () -> "Error: " * error.message)
     end
 end
-function execute!(cli::CLI, input; arguments=Any[], options=Dict{String,Any}(), decorate=false)
+function execute!(cli::CLI, input; arguments=(), options=(), decorate=false)
     stream = input isa TokenStream ? input : TokenStream(input)
     intercepted = bail(cli.ctx, "cli/execute", stream)
     intercepted === nothing || intercepted === false ? executecommand(cli, stream, arguments, options, decorate) : intercepted

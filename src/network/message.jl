@@ -3,11 +3,11 @@
 public httpoptions, httpheaders, bodybytes, bodytext!, copybody!, encodebody,
        decodeurlcomponent, normalizedurl, decodeurlform, normalizemethod, querystring, requestport
 export bytes, blob, formdata
-struct HTTPError <: Exception
+struct HTTPError{R,C} <: Exception
     code::Union{Nothing,Symbol}
     message::String
-    response::Any
-    cause::Any
+    response::R
+    cause::C
 end
 HTTPError(code,message;response=nothing,cause=nothing) = HTTPError(code,String(message),response,cause)
 Base.showerror(io::IO,error::HTTPError) = print(io,error.message,error.code === nothing ? "" : " ($(error.code))")
@@ -32,8 +32,15 @@ struct URLForm{T}
 end
 URLForm(;kwargs...) = URLForm(pairs(kwargs))
 
-httpoptions(::Nothing) = Dict{Symbol,Any}()
-httpoptions(options) = Dict{Symbol,Any}(Symbol(key)=>value for (key,value) in pairs(options))
+httpentries(::Nothing) = ()
+httpentries(options) = pairs(options)
+function mergehttpoptions!(result,option)
+    for (key,value) in httpentries(option)
+        result[Symbol(key)] = value
+    end
+    result
+end
+httpoptions(options...) = foldl(mergehttpoptions!,options;init=Dict{Symbol,Any}())
 httpheaders(::Nothing) = Dict{String,String}()
 httpheaders(headers::AbstractDict) = Dict{String,String}(lowercase(string(key))=>string(value) for (key,value) in pairs(headers))
 httpheaders(headers::NamedTuple) = httpheaders(pairs(headers))
@@ -50,8 +57,11 @@ function bodytext!(content::Vector{UInt8})
     length(content)>=3 && (content[1],content[2],content[3]) == (0xef,0xbb,0xbf) && deleteat!(content,1:3)
     decodetext!(content)
 end
-function copybody!(destination::IO,source::IO)
-    buffer = Vector{UInt8}(undef,65536)
+copybody!(destination::IO,source::IO) = copybody!(destination,source,Vector{UInt8}(undef,65536))
+copybody!(destination::IO,source::IOBuffer) = write(destination,source)
+copybody!(destination::IO,::Nothing) = nothing
+function copybody!(destination::IO,source::IO,buffer::AbstractVector{UInt8})
+    checkbounds(buffer,1)
     while !eof(source)
         count=readbytes!(source,buffer,length(buffer))
         count==0 && break
@@ -75,16 +85,16 @@ copybody!(destination::IO,source) = write(destination,source)
 formescape(value) = replace(URIs.escapeuri(string(value)),"%20"=>"+")
 querystring(entries) = join((formescape(key)*"="*formescape(value) for (key,value) in entries if value !== nothing),"&")
 
-mutable struct HTTPResponse
+mutable struct HTTPResponse{B}
     status::Int
     headers::Dict{String,String}
-    body::Any
+    body::B
     url::String
     config::Dict{Symbol,Any}
     reason::String
     used::Bool
 end
-HTTPResponse(status=200,body=nothing;headers=nothing,url="",config=nothing,reason="") = HTTPResponse(status,httpheaders(headers),body,String(url),httpoptions(config),String(reason),false)
+HTTPResponse(status=200,body=nothing;headers=nothing,url="",config=nothing,reason="") = HTTPResponse(Int(status),httpheaders(headers),body,String(url),httpoptions(config),String(reason),false)
 function bytes(response::HTTPResponse)
     response.used && throw(ArgumentError("response body has already been consumed"))
     response.used = true

@@ -42,13 +42,13 @@ function _interpolate(value::AbstractDict, context)
         Dict(key => _interpolate(item, context) for (key, item) in pairs(value))
 end
 
-struct EntrySpec
+struct EntrySpec{N,C,D}
     id::String
-    name::Any
-    config::Any
+    name::N
+    config::C
     group::Bool
     inject::Dict{String,Any}
-    disabled::Any
+    disabled::D
     isolate::Dict{String,Any}
     intercept::Dict{String,Any}
 end
@@ -83,9 +83,9 @@ mutable struct Entry
     owner::Any
     parent::Union{Nothing,String}
     ctx::Context
-    outer::Any
-    inner::Any
-    task::Any
+    outer::Union{Nothing,Fiber}
+    inner::Union{Nothing,Fiber}
+    task::Union{Nothing,Task}
     epoch::UInt64
     verdict::Union{Nothing,Bool}
     component::Any
@@ -100,12 +100,12 @@ mutable struct ModuleGraph
     edges::Dict{String,Set{String}}
     hosts::Set{String}
     native::Set{String}
-    generations::Dict{String,Any}
+    generations::Dict{String,Module}
     components::Dict{String,Any}
     resolution::Dict{String,String}
     revision::UInt64
 end
-ModuleGraph() = ModuleGraph(Dict{String,Set{String}}(), Set{String}(), Set{String}(), Dict{String,Any}(), Dict{String,Any}(), Dict{String,String}(), 0)
+ModuleGraph() = ModuleGraph(Dict{String,Set{String}}(), Set{String}(), Set{String}(), Dict{String,Module}(), Dict{String,Any}(), Dict{String,String}(), 0)
 
 function reverseedges(edges)
     result = Dict{String,Set{String}}()
@@ -135,8 +135,8 @@ mutable struct Loader{F}
     store::Dict{String,Entry}
     roots::Vector{String}
     cache::Dict{String,Any}
-    localrealms::Dict{Tuple{String,String},Any}
-    namedrealms::Dict{Tuple{String,String},Any}
+    localrealms::Dict{Tuple{String,String},Realm}
+    namedrealms::Dict{Tuple{String,String},Realm}
     graph::ModuleGraph
     commit::Any
     counter::UInt64
@@ -145,14 +145,14 @@ mutable struct Loader{F}
     source::Any
 end
 struct LoaderRealmState
-    named::Dict{Tuple{String,String},Any}
+    named::Dict{Tuple{String,String},Realm}
 end
-LoaderRealmState() = LoaderRealmState(Dict{Tuple{String,String},Any}())
+LoaderRealmState() = LoaderRealmState(Dict{Tuple{String,String},Realm}())
 
 function Loader(ctx::Context=Context(); importer=_juliaimport, basepath=pwd(), commit=nothing, publish=true)
     realms = attachment!(LoaderRealmState, ctx, LoaderRealmState)::LoaderRealmState
     loader = Loader(ctx, importer, abspath(basepath), Dict{String,Entry}(), String[], Dict{String,Any}(),
-        Dict{Tuple{String,String},Any}(), realms.named, ModuleGraph(), commit, UInt64(0), Any[], Task[],nothing)
+        Dict{Tuple{String,String},Realm}(), realms.named, ModuleGraph(), commit, UInt64(0), Any[], Task[],nothing)
     publish && provide(ctx, "loader", loader)
     loader
 end
@@ -648,7 +648,7 @@ function expressionlocation(item::Entry, path, expression::AbstractString, offse
     isnothing(source) ? nothing : expressionlocation(source, item.spec.id, path, expression, offset)
 end
 
-public ModuleSnapshot, ModuleReplacement, GenerationAttempt, modulesnapshot, preparemodule!,
+public ModuleSnapshot, ModuleReplacement, GenerationAttempt, GenerationFailure, modulesnapshot, preparemodule!,
        loadcomponent!, restoremodules!, commitmodules!, containsmodulepath, modulepathchanged
 
 struct ModuleSnapshot
@@ -656,10 +656,10 @@ struct ModuleSnapshot
     graph::ModuleGraph
     cache::Dict{String,Any}
 end
-struct ModuleReplacement
+struct ModuleReplacement{C}
     root::String
     request::String
-    component::Any
+    component::C
 end
 containsmodulepath(path, root) = path == root || startswith(path, root * string(Base.Filesystem.path_separator))
 modulepathchanged(path, roots) = any(root -> containsmodulepath(path, root) || basename(root) in ("Project.toml", "Manifest.toml"), roots)
@@ -674,15 +674,17 @@ function graphsnapshot(graph)
     ModuleGraph(Dict(key => copy(value) for (key, value) in graph.edges), copy(graph.hosts), copy(graph.native),
         copy(graph.generations), copy(graph.components), copy(graph.resolution), graph.revision)
 end
-struct GenerationAttempt
-    component::Any
-    error::Any
+struct GenerationAttempt{C}
+    component::C
+end
+struct GenerationFailure{E}
+    error::E
 end
 function preparemodule!(loader::Loader, request)
     try
-        GenerationAttempt(loadcomponent!(loader, request; fresh=true), nothing)
+        GenerationAttempt(loadcomponent!(loader, request; fresh=true))
     catch error
-        GenerationAttempt(nothing, error)
+        GenerationFailure(error)
     end
 end
 function restoregeneration!(loader::Loader, previous::ModuleGraph, cache, root)

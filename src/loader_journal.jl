@@ -1,10 +1,10 @@
 export applyoverlay, routejournal, reducejournal, JournalRecord, EntryJournal
 public entryids, configurationchildren, configurationpath, applyjournal, provenance, freshentryid, rebasejournal!
 
-struct JournalRecord
+struct JournalRecord{P}
     kind::Symbol
     created::Bool
-    parent::Any
+    parent::P
     position::Int
     changes::Dict{String,Any}
 end

@@ -23,7 +23,7 @@ function Base.close(stream::_PrefixedRead)
     try close(stream.prefix) finally close(stream.source) end
 end
 function copybody!(destination::IO,stream::_PrefixedRead)
-    write(destination,read(stream.prefix))
+    copybody!(destination,stream.prefix)
     copybody!(destination,stream.source)
 end
 function staticcontenttype(ref,filename)
@@ -38,17 +38,22 @@ function staticheaders(filename,contenttype,disposition)
     selected===nothing || (headers["content-disposition"]=selected)
     headers
 end
-function _staticread(filesystem,uri;disposition=nothing,status=200)
-    ref=file(filesystem,string(uri))
-    body=nothing
+function staticresponse(ref,body,uri,disposition,status)
     try
-        body=filestream(ref)
         prefix=read(body,1)
         filename=decodeurlcomponent(last(split(uri.path,'/')))
         contenttype=isempty(prefix) ? mimetype(filename) : staticcontenttype(ref,filename)
         HTTPResponse(status,_PrefixedRead(prefix,body);headers=staticheaders(filename,contenttype,disposition))
+    catch
+        close(body)
+        rethrow()
+    end
+end
+function _staticread(filesystem,uri;disposition=nothing,status=200)
+    ref=file(filesystem,string(uri))
+    try
+        staticresponse(ref,filestream(ref),uri,disposition,status)
     catch error
-        body===nothing || close(body)
         error isa FsError ? error : FsError(:Unknown,string(uri),sprint(showerror,error);cause=error)
     end
 end

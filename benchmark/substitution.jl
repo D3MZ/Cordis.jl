@@ -269,7 +269,8 @@ function providersubstitution()
         expected = (; original="value", ranged="al", written="saved", files=["sample", "written"])
         @test before == after == expected
         @test siblingsbefore == siblingsafter == SUBSTITUTION_BASELINE
-        @test originalprovider === MemoryFileSystem && followingprovider === LocalFileSystem
+        @test originalprovider <: MemoryFileSystem && followingprovider <: LocalFileSystem
+        @test isconcretetype(originalprovider) && isconcretetype(followingprovider)
         @test resolvebinding(isolated, Symbol("std:fs")) === filesystemidentity
         @test all(identity)
         @test fixture.starts == ones(Int, 12)
@@ -281,7 +282,7 @@ function providersubstitution()
         @test fixture.cleanups == fixture.starts
         @test Cordis.mountat(filesystem, resolve(filesystem, "sample")) === nothing
         (; id="filesystem-provider-substitution", features=["Filesystem", "Memory provider", "Local provider"],
-            implementations=[string(originalprovider), string(followingprovider)], before, after, expected,
+            implementations=string.((nameof(originalprovider), nameof(followingprovider))) |> collect, before, after, expected,
             siblings_before=siblingsbefore, siblings_after=siblingsafter, binding_identity_preserved=identity,
             filesystem_identity_preserved=true, activations, cleanup_before_disposal=cleanup, cleanup_after_disposal=counts[2], resources_released=true,
             scope="Read, byte slice, write and directory entries at one local URL; provider-specific atomicity, versions, permissions, symlinks and watching remain unverified")

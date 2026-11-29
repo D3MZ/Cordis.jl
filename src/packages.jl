@@ -5,10 +5,10 @@ export PackageEnvironment, PackageIdentity, PackageOperationError, projectroot, 
        ProcessOutcome, packageenvironment, runpackageprocess, install!,
        scaffoldplan, scaffold!, templateurl, preparetoolchain
 
-struct PackageOperationError <: Exception
+struct PackageOperationError{E} <: Exception
     stage::Symbol
     source::String
-    cause::Any
+    cause::E
 end
 Base.showerror(io::IO, error::PackageOperationError) = print(io, error.stage, " at ", error.source, ": ", error.cause)
 
@@ -66,7 +66,7 @@ function projectchanges(project, changes, section)
 end
 
 changespec(project::AbstractDict, changes; section="deps") =
-    projectchanges(project, [name => resolvedpackage(value) for (name, value) in packagepairs(changes)], section)
+    projectchanges(project, (name => resolvedpackage(value) for (name, value) in packagepairs(changes)), section)
 
 struct PackageIdentity
     name::String
@@ -220,18 +220,24 @@ function runpackageprocess(command::Cmd; cwd=pwd(), environment=packageenvironme
     ProcessOutcome(Int(process.exitcode), Int(process.termsignal), String(capture.bytes), reason)
 end
 
-struct PackageRequest
-    changes::Any
-    action::Any
+struct PackageRequest{C,F}
+    changes::C
+    action::F
     completion::Channel{Any}
 end
-mutable struct PackageEnvironment
+mutable struct PackageEnvironment{E}
     root::String
     queue::Channel{PackageRequest}
     worker::Task
     stopped::Bool
-    environment::Union{Nothing,Dict{String,String}}
+    environment::E
     timeout::Float64
+    function PackageEnvironment(root, queue, environment::E, timeout) where E
+        owner = new{E}(root, queue)
+        owner.stopped, owner.environment, owner.timeout = false, environment, timeout
+        owner.worker = runtask(() -> foreach(request -> put!(request.completion, packagecompletion(owner, request)), queue))
+        owner
+    end
 end
 
 const packageguard = ReentrantLock()
@@ -292,12 +298,7 @@ end
 function PackageEnvironment(path::AbstractString; environment=nothing, timeout=600.0)
     queue = Channel{PackageRequest}(32)
     snapshot = isnothing(environment) ? nothing : Dict{String,String}(String(key) => String(value) for (key, value) in environment)
-    owner = PackageEnvironment(projectroot(path), queue, Task(() -> nothing), false,
-        snapshot, Float64(timeout))
-    owner.worker = runtask() do
-        foreach(request -> put!(request.completion, packagecompletion(owner, request)), queue)
-    end
-    owner
+    PackageEnvironment(projectroot(path), queue, snapshot, Float64(timeout))
 end
 function PackageEnvironment(ctx::Context, path::AbstractString=pwd(); kwargs...)
     environment = PackageEnvironment(path; kwargs...)
