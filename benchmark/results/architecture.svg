@@ -2894,5 +2894,5 @@
 <text class="foot" x="20" y="569">Diagonal = one feature’s internals · Red = implementation leakage candidate · Blue = declared protocol · Grey = co-located or absent in baseline</text>
 <text class="foot" x="20" y="591">A diagonal private-reference matrix does not imply a diagonal dependency graph. Native method extensions are attributed to their declared protocol owner.</text>
 <text class="foot" x="20" y="613">State ownership, callback effects, and replacement independence require the accompanying benchmark observations and manual boundary review.</text>
-<text class="note" x="20" y="633">Source: 7e7bc74f5c6444b7712f05838e7ea94f87f792d0 · Baseline: 8acc6743211b7ae27e792b5bb8cc89f4d2a8ac1c · Generated from Julia syntax and benchmark/architecture.json</text>
+<text class="note" x="20" y="633">Source: 865830b029b43385294c64a5be30432df267c729 · Baseline: 8acc6743211b7ae27e792b5bb8cc89f4d2a8ac1c · Generated from Julia syntax and benchmark/architecture.json</text>
 </svg>
