@@ -197,5 +197,5 @@
     "src/network.jl",
     "src/precompile.jl"
   ],
-  "methodology": "Rows consume columns. Private cross-feature references are coupling candidates; exported/public names and Base protocols are explicit contracts. Declaring a contract does not establish behavioral independence. Static name resolution cannot prove behavior or resolve arbitrary callbacks. All direct field writes are retained for ownership review. Feature boundaries follow the manifest; baseline monoliths can conceal dependencies that later file separation exposes."
+  "methodology": "Source DSM rows consume columns; it is not an FR-DP matrix. Private cross-feature references and foreign state writes are coupling candidates; an exported/public symbol declares a dependency contract without proving behavioral independence. The ownership inventory retains syntactic candidates, including ambiguous overloaded mutators, and distinguishes resolved ownership from unresolved receiver or dispatch evidence. Manual runtime witnesses and dependency-internal accesses are reported separately from conservative static inference. Behavioral cells are 1 for observed change, 0 for measured unchanged, and null for unverified pairs in the specified fixtures; they do not establish universal feature independence. Feature boundaries follow this manifest, and explicit field-owner overrides remain visible."
 }
