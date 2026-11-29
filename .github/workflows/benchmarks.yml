@@ -1,0 +1,60 @@
+name: Benchmarks
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - README.md
+      - benchmark/results/**
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  benchmarks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      JULIA_NUM_THREADS: '1,0'
+      OPENBLAS_NUM_THREADS: '1'
+      NODE_USE_ENV_PROXY: '0'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24.22.3
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9
+        with:
+          version: 1.13.4
+          arch: x64
+      - name: Test Cordis.jl
+        run: julia --project=. --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.test()'
+      - name: Prepare benchmark environment
+        run: julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
+      - name: Build native Cordis
+        run: |
+          mkdir -p benchmark/.reference
+          git clone https://github.com/cordiverse/cordis.git benchmark/.reference/cordis
+          cd benchmark/.reference/cordis
+          git checkout --detach 7e04ed8263a2d73c039468eead7e0254dc97da8c
+          npm exec --yes --package=@yarnpkg/cli-dist@4.14.1 -- yarn install --immutable
+          npm exec --yes --package=@yarnpkg/cli-dist@4.14.1 -- yarn yakumo esbuild
+      - name: Measure Cordis.jl
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl
+      - name: Measure native Cordis
+        run: node --expose-internals --unhandled-rejections=strict benchmark/run.mjs
+      - name: Compare measurements
+        run: node benchmark/report.mjs
+      - name: Publish benchmark results
+        if: github.ref == 'refs/heads/main'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add README.md benchmark/results/latest.json
+          git commit -m 'bench: publish verified lifecycle comparisons [skip ci]'
+          git push origin HEAD:main

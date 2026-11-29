@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { compareTimings } from './statistics.mjs';
+
+const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url)));
+const inventory = read('features.json');
+const julia = read('results/julia.json');
+const cordis = read('results/node.json');
+assert.equal(julia.revision, cordis.revision);
+assert.equal(julia.cpu, cordis.cpu);
+assert.equal(julia.threads, 1);
+assert.equal(cordis.threads, 1);
+assert.equal(cordis.reference_commit, inventory.reference_commit);
+const display = value => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, useGrouping: false }).format(value);
+const formatInteger = value => value.toLocaleString('en-US');
+const rows = inventory.features.map(feature => {
+  const native = julia.features[feature.id];
+  const upstream = cordis.features[feature.id];
+  assert.deepEqual(native.observation, feature.expected);
+  assert.deepEqual(upstream.observation, feature.expected);
+  const comparison = compareTimings(native.timing, upstream.timing, inventory.features.length);
+  assert.notEqual(comparison.direction, 'unverified');
+  const speedup = upstream.timing.median_ns / native.timing.median_ns;
+  const speedupLabel = comparison.direction === 'inconclusive' ? '—' : display(speedup) + '×';
+  return { ...feature, native, upstream, comparison, speedup, speedupLabel };
+});
+const header = '# Benchmarks\n\n';
+const metadata = 'Source [' + julia.revision.slice(0, 12) + '](https://github.com/D3MZ/Cordis.jl/commit/' + julia.revision + ') · [upstream Cordis ' + cordis.cordis_version + '](https://github.com/cordiverse/cordis/tree/' + cordis.reference_commit + ') · ' + rows.length + '/' + rows.length + ' matching observations · [Raw results](benchmark/results/latest.json)\n\n' + julia.version + ' / Node ' + cordis.version + ' · ' + julia.cpu + ' · one execution thread · GC enabled.\n\n';
+const table = '<table>\n<thead>\n<tr><th rowspan="2">ID</th><th rowspan="2">Measured operation</th><th rowspan="2">Speedup</th><th colspan="3">Cordis.jl</th><th>Cordis</th></tr>\n<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>\n</thead>\n<tbody>\n';
+const cell = value => '<td align="right">' + value + '</td>';
+const body = rows.map(row => '<tr><td>' + row.id + '</td><td>' + row.operation + '</td>' + [row.speedupLabel, display(row.native.timing.median_ns / 1e6), formatInteger(row.native.timing.allocation_bytes), formatInteger(row.native.timing.allocations), display(row.upstream.timing.median_ns / 1e6)].map(cell).join('') + '</tr>').join('\n');
+writeFileSync(new URL('../README.md', import.meta.url), header + metadata + table + body + '\n</tbody>\n</table>\n\nMatched observable lifecycle paths; explicit Julia reconciliation versus native Cordis fibers. Speedup is computed from unrounded medians; — denotes an inconclusive family-wise 95% median-ratio interval under the sampling model.\n');
+writeFileSync(new URL('results/latest.json', import.meta.url), JSON.stringify({ julia_version: julia.version, node_version: cordis.version, source_revision: julia.revision, reference_commit: cordis.reference_commit, cpu: julia.cpu, rows }, null, 2) + '\n');

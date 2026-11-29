@@ -1,0 +1,65 @@
+{
+  "reference_commit": "7e04ed8263a2d73c039468eead7e0254dc97da8c",
+  "features": [
+    {
+      "id": "C01",
+      "operation": "Single component activation and disposal",
+      "expected": [
+        1,
+        -1
+      ]
+    },
+    {
+      "id": "C02",
+      "operation": "Two independent instances; selective removal",
+      "expected": [
+        1,
+        2,
+        -1,
+        -2
+      ]
+    },
+    {
+      "id": "C03",
+      "operation": "Missing dependency; activation on provision and withdrawal",
+      "expected": [
+        0,
+        1,
+        0,
+        0,
+        1,
+        -1
+      ]
+    },
+    {
+      "id": "C04",
+      "operation": "Required service; consumer cleanup before provider cleanup",
+      "expected": [
+        1,
+        2,
+        -2,
+        -1
+      ]
+    },
+    {
+      "id": "C05",
+      "operation": "Equal-valued provider replacement; consumer restart",
+      "expected": [
+        1,
+        -1,
+        1,
+        -1
+      ]
+    },
+    {
+      "id": "C06",
+      "operation": "Two effects; reverse-ordered cleanup",
+      "expected": [
+        1,
+        2,
+        -2,
+        -1
+      ]
+    }
+  ]
+}

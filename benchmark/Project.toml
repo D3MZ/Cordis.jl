@@ -1,0 +1,13 @@
+[deps]
+BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
+Cordis = "c64b6f1b-9a11-4bde-9a7a-41d53c21dc91"
+JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+Statistics = "10745b16-79ce-11e8-11f9-7d13ad32a3b2"
+
+[sources]
+Cordis = {path = ".."}
+
+[compat]
+BenchmarkTools = "1"
+JSON3 = "1"
+julia = "1.13"
