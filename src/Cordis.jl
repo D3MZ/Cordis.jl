@@ -48,10 +48,6 @@ end
 "Paper §3.1.3, Definition 18, Eq. (18), finite sequence: https://arxiv.org/pdf/2608.25512v1#page=16"
 executeeffects(γ₀, E::Tuple) = foldl(track, E; init=η(γ₀))
 
-"Paper §3.1.3, Definitions 17–18, continuation form: https://arxiv.org/pdf/2608.25512v1#page=15"
-continuation(i::Union{Nothing,Function}) = i
-continuation(E::Tuple) = foldr((e, i) -> γ -> (Iterators.take(awaitresult(e(γ)), 2)..., i), E; init=nothing)
-
 awaitresult(x) = x
 awaitresult(t::Task) = fetch(t)
 awaitinverse(g) = γ -> awaitresult(Base.invokelatest(g, γ))
@@ -73,10 +69,7 @@ satisfies(σ, d) = d ⊆ keys(σ)
 classifychange(σ, σ′, d) = satisfies(σ′, d) - satisfies(σ, d)
 
 "Paper §3.3.2, Definition 33, Eq. (34), with supplied key equivalences: https://arxiv.org/pdf/2608.25512v1#page=24"
-function equivalent(σ, σ′, S, equal=(k, v, v′) -> isequal(v, v′))
-    K = keys(σ) ∩ S
-    K == keys(σ′) ∩ S && all(k -> equal(k, σ[k], σ′[k]), K)
-end
+equivalent(σ, σ′, S, equal=(k, v, v′) -> isequal(v, v′)) = all(k -> haskey(σ, k) == haskey(σ′, k), S) && all(k -> !haskey(σ, k) || equal(k, σ[k], σ′[k]), S)
 
 "Paper §3.2.3, Definitions 24–27, Eqs. (25)–(28): https://arxiv.org/pdf/2608.25512v1#page=19"
 mutable struct Scope
@@ -117,8 +110,6 @@ intercept(γ::Context, k, ν) = Context(γ.runtime, γ.id, Scope(γ.scope; ι=Di
 "Paper §3.3.1, Definition 29, Eq. (30), binding and operation interface: https://arxiv.org/pdf/2608.25512v1#page=21"
 mutable struct Binding{P,C,E}
     provider::Symbol
-    k::Symbol
-    scope::Scope
     v::Any
     ψ::P
     combine::C
@@ -131,25 +122,19 @@ specification(d::Union{NamedTuple,AbstractDict}) = Dict{Symbol,Any}(pairs(d))
 "Paper §4.1, Definition 48, Eq. (42): https://arxiv.org/pdf/2608.25512v1#page=31"
 Component(; dependencies=(), provisions=(), effects::Union{Tuple,Nothing,Function}=()) = (; dependencies=specification(dependencies), provisions=Tuple(provisions), effects)
 
-abstract type Program end
-
-mutable struct FiniteProgram{E<:Tuple} <: Program
-    effects::E
-    cursor::Int
+"Paper §3.1.3, Definitions 17–18, continuation form: https://arxiv.org/pdf/2608.25512v1#page=15"
+mutable struct Program{E,S}
+    initial::E
+    state::S
 end
 
-mutable struct DynamicProgram{F} <: Program
-    initial::F
-    next::Union{Nothing,Function}
-end
-
-Program(E::Tuple) = FiniteProgram(E, 1)
+Program(E::Tuple) = Program(E, 1)
 Program(::Nothing) = Program(())
-Program(i::Function) = DynamicProgram(i, i)
-ready(p::FiniteProgram) = p.cursor <= length(p.effects)
-ready(p::DynamicProgram) = !isnothing(p.next)
-reset!(p::FiniteProgram) = (p.cursor = 1)
-reset!(p::DynamicProgram) = (p.next = p.initial)
+Program(i::Function) = Program{typeof(i),Union{Nothing,Function}}(i, i)
+ready(p::Program{<:Tuple}) = p.state <= length(p.initial)
+ready(p::Program) = !isnothing(p.state)
+reset!(p::Program{<:Tuple}) = (p.state = 1)
+reset!(p::Program) = (p.state = p.initial)
 
 record!(G, g::Function) = push!(G, g)
 record!(G, ::typeof(identity)) = G
@@ -157,17 +142,15 @@ record!(G, g) = push!(G, γ -> g(γ))
 recovery(E::Tuple) = sizehint!(Function[], length(E))
 recovery(E) = Function[]
 
-function advance!(p::FiniteProgram, γ, G)
-    δ, g = awaitresult(Base.invokelatest(p.effects[p.cursor], γ))
-    record!(G, g)
-    p.cursor += 1
-    δ
-end
+continuation(p::Program{<:Tuple}) = p.initial[p.state]
+continuation(p::Program) = p.state
+programresult(p::Program{<:Tuple}, (δ, g)) = (δ, g, p.state + 1)
+programresult(p::Program, result) = result
 
-function advance!(p::DynamicProgram, γ, G)
-    δ, g, i = awaitresult(Base.invokelatest(p.next, γ))
+function advance!(p::Program, γ, G)
+    δ, g, state = programresult(p, awaitresult(Base.invokelatest(continuation(p), γ)))
     record!(G, g)
-    p.next = i
+    p.state = state
     δ
 end
 
@@ -219,21 +202,12 @@ context(R, f) = Context(R, f.id, f.scope)
 fibers(R) = (R.fibers[n] for n in R.order)
 active(R) = [f for f in fibers(R) if f.phase === Active]
 installed(f) = f.phase ∈ (Reloading, Active, Unloading)
-bindingkey(b) = (b.k, realm(b.scope, b.k))
+bindingkey(f, k) = (k, realm(f.scope, k))
+bindingpairs(f::Fiber) = (Pair{Tuple{Symbol,Symbol},Binding}(bindingkey(f, k), b) for (k, b) in f.bindings)
 
 "Paper §4.1, Eq. (46), published coeffect projection: https://arxiv.org/pdf/2608.25512v1#page=33"
-function activebindings!(σ, R)
-    empty!(σ)
-    for f in fibers(R)
-        f.phase === Active || continue
-        for b in values(f.bindings)
-            σ[bindingkey(b)] = b
-        end
-    end
-    σ
-end
-
-activebindings(R) = activebindings!(Dict{Tuple{Symbol,Symbol},Binding}(), R)
+activebindings!(σ, R) = foldl(push!, Iterators.flatten(bindingpairs(f) for f in fibers(R) if f.phase === Active); init=empty!(σ))
+activebindings(R) = copy(R.published)
 published!(R) = activebindings!(R.published, R)
 
 "Paper §4.2.2, Definition 53, Eq. (48): https://arxiv.org/pdf/2608.25512v1#page=35"
@@ -248,7 +222,7 @@ function targetbindings!(T, f, σ)
     T
 end
 
-targetbindings(R, f, σ=activebindings(R)) = targetbindings!(Dict{Symbol,Binding}(), f, σ)
+targetbindings(R, f, σ=R.published) = targetbindings!(Dict{Symbol,Binding}(), f, σ)
 
 "Paper §4.2.2, Definition 54, Eq. (50): https://arxiv.org/pdf/2608.25512v1#page=36"
 hasdependents(R, n) = any(f -> f.id != n && installed(f) && any(b -> b.provider == n, values(f.committed)), fibers(R))
@@ -260,16 +234,9 @@ isquiescent(R) = all(f -> f.phase === Failed || (f.phase === Inactive && isnothi
 refresh!(R, f, σ=R.published) = (f.target = targetbindings!(f.targetbuffer, f, σ); f)
 
 "Paper Algorithm 3, reactive notification: https://arxiv.org/pdf/2608.25512v1#page=61"
-function notifytargets!(γ::Context, K, ids)
-    isempty(K) && return ids
-    R = γ.runtime
-    for f in fibers(R)
-        any(k -> haskey(f.dependencies, k) && realm(f.scope, k) == realm(γ.scope, k), K) || continue
-        refresh!(R, f)
-        isnothing(ids) || push!(ids, f.id)
-    end
-    ids
-end
+notifications(γ, K) = (refresh!(γ.runtime, f).id for f in fibers(γ.runtime) if any(k -> haskey(f.dependencies, k) && realm(f.scope, k) == realm(γ.scope, k), K))
+notifytargets!(γ::Context, K, ::Nothing) = isempty(K) ? nothing : foreach(identity, notifications(γ, K))
+notifytargets!(γ::Context, K, ids) = isempty(K) ? ids : foldl(push!, notifications(γ, K); init=ids)
 
 notify!(γ::Context, K, ids=Symbol[]) = (published!(γ.runtime); notifytargets!(γ, K, ids))
 
@@ -318,38 +285,32 @@ provide(k, v; ψ=(v, μ) -> v, combine=merge, ε=(;)) = γ -> begin
     f = R.fibers[γ.id]
     (k ∈ f.provisions && realm(f.scope, k) == realm(γ.scope, k)) || throw(ArgumentError("Undeclared provision: $k"))
     !haskey(f.bindings, k) || throw(ArgumentError("Duplicate binding: $k"))
-    f.bindings[k] = Binding(f.id, k, f.scope, v, ψ, combine, ε)
+    f.bindings[k] = Binding(f.id, v, ψ, combine, ε)
     notifybinding!(R, f, k)
     (γ, δ -> (delete!(f.bindings, k); notifybinding!(R, f, k); δ))
 end
 
 "Paper §3.2.3, Definition 27, metadata merge and access: https://arxiv.org/pdf/2608.25512v1#page=20"
-readbinding(γ, b::Binding, μ) = readbinding(γ.scope, b.k, b.v, μ, b.ψ, b.combine, b.ε)
+readbinding(γ, k, b::Binding, μ=b.ε) = readbinding(γ.scope, k, b.v, μ, b.ψ, b.combine, b.ε)
 readbinding(s, k, v, μ, ψ::P, combine::C, ε) where {P,C} = ψ(v, metadata(s, k, μ, combine, ε))
 
 "Paper Algorithm 2, reflective coeffect access: https://arxiv.org/pdf/2608.25512v1#page=60"
-function lookup(γ::Context, k)
-    b = γ.runtime.published[(k, realm(γ.scope, k))]
-    readbinding(γ, b, b.ε)
-end
+lookup(γ::Context, k) = readbinding(γ, k, γ.runtime.published[(k, realm(γ.scope, k))])
 
 "Paper Algorithm 6, committed-view ancestor resolution: https://arxiv.org/pdf/2608.25512v1#page=64"
 function resolvebinding(γ::Context, k)
+    owner = last(realmowner(γ.scope, k))
     for n in ancestors(n -> γ.runtime.fibers[n].parent, γ.id)
         f = γ.runtime.fibers[n]
-        last(realmowner(γ.scope, k)) === last(realmowner(f.scope, k)) || throw(KeyError(k))
-        haskey(f.committed, k) && return (f.committed[k], f.dependencies[k])
-        haskey(f.dependencies, k) && throw(ArgumentError("Inactive dependency: $k"))
+        owner === last(realmowner(f.scope, k)) || throw(KeyError(k))
+        haskey(f.dependencies, k) && return (get(() -> throw(ArgumentError("Inactive dependency: $k")), f.committed, k), f.dependencies[k])
         haskey(f.bindings, k) && return (f.bindings[k], f.bindings[k].ε)
     end
     throw(KeyError(k))
 end
 
 "Paper Algorithm 6, and Eq. (28): https://arxiv.org/pdf/2608.25512v1#page=64"
-function resolve(γ::Context, k)
-    b, μ = resolvebinding(γ, k)
-    readbinding(γ, b, μ)
-end
+resolve(γ::Context, k) = readbinding(γ, k, resolvebinding(γ, k)...)
 
 "Paper §3.3.1, Definition 29, Eq. (31), operation lift: https://arxiv.org/pdf/2608.25512v1#page=22"
 function operate(γ::Context, k, a, x)
@@ -385,9 +346,7 @@ function begindeactivation!(R, f)
     published = f.phase === Active
     f.phase = Unloading
     published || return nothing
-    for b in values(f.bindings)
-        delete!(R.published, bindingkey(b))
-    end
+    foreach(k -> delete!(R.published, bindingkey(f, k)), keys(f.bindings))
     notifytargets!(context(R, f), keys(f.bindings), nothing)
 end
 
@@ -399,14 +358,11 @@ function advanceactivation!(R, f)
         f.failure = Base.CapturedException(exception, catch_backtrace())
         begindeactivation!(R, f)
     end
-    refresh!(R, f)
     if f.phase === Reloading && f.target != f.committed
         begindeactivation!(R, f)
     elseif f.phase === Reloading && !ready(f.program)
         f.phase = Active
-        for b in values(f.bindings)
-            R.published[bindingkey(b)] = b
-        end
+        foldl(push!, bindingpairs(f); init=R.published)
         notifytargets!(context(R, f), keys(f.bindings), nothing)
     end
 end
@@ -416,7 +372,6 @@ function unload!(R, f)
     f.context = replay(f.context, f.recovery)
     empty!(f.recovery)
     empty!(f.committed)
-    reset!(f.program)
     f.phase = isnothing(f.failure) ? Inactive : Failed
 end
 
@@ -433,17 +388,13 @@ const transitionrules = (
     (removable, removefiber!)
 )
 
-nexttransition(R, ::Tuple{}, rule) = nothing
-function nexttransition(R, rules=transitionrules, rule=1)
-    enabled, _ = first(rules)
+step!(R::Runtime) = step!(R, transitionrules)
+step!(R, ::Tuple{}) = false
+function step!(R, rules::Tuple)
+    enabled, action = first(rules)
     next = iterate(Iterators.filter(f -> enabled(R, f), fibers(R)))
-    isnothing(next) ? nexttransition(R, Base.tail(rules), rule + 1) : ((rule, R, first(next)), R)
+    isnothing(next) ? step!(R, Base.tail(rules)) : (action(R, first(next)); true)
 end
-
-transitions(R) = Unfold(nexttransition, R)
-applytransition!((rule, R, f)) = last(transitionrules[rule])(R, f)
-
-step!(R::Runtime) = !isnothing(iterate(Iterators.map(applytransition!, transitions(R))))
 
 "Paper §4.3.4, Definition 72, Eq. (59), with realm-qualified keys: https://arxiv.org/pdf/2608.25512v1#page=49"
 precedence(m::Fiber, n::Fiber) = !isdisjoint(((k, realm(m.scope, k)) for k in m.provisions), ((k, realm(n.scope, k)) for k in keys(n.dependencies)))
@@ -459,7 +410,7 @@ end
 
 "Paper §4.3.4, Theorem 73, quiescence under its finiteness/acyclicity hypotheses: https://arxiv.org/pdf/2608.25512v1#page=49"
 function settle!(R::Runtime)
-    foreach(applytransition!, transitions(R))
+    foreach(identity, Unfold(R -> step!(R) ? (R, R) : nothing, R))
     R
 end
 
@@ -516,13 +467,12 @@ end
 "Paper Algorithm 8, fixed-point module classification: https://arxiv.org/pdf/2608.25512v1#page=67"
 function classifymodules(stashed, externals, I)
     B, X = Set(stashed), Set(externals)
-    P = reachablemodules(I, Set(v for u in B for v in imports(I, u)), B ∪ X)
+    P = reachablemodules(I, (v for u in B for v in imports(I, u)), B ∪ X)
     while !isempty(P)
         B′ = Set(u for u in P if !isdisjoint(imports(I, u), B))
-        X′ = Set(u for u in P if u ∉ B′ && imports(I, u) ⊆ X)
-        isempty(B′) && isempty(X′) && break
-        B, X = B ∪ B′, X ∪ X′
-        setdiff!(P, B′, X′)
+        isempty(B′) && break
+        B = B ∪ B′
+        setdiff!(P, B′)
     end
     (B, X ∪ P)
 end
@@ -555,7 +505,7 @@ end
 Loader(I; runtime=Runtime(), cache=Dict{String,Module}()) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}())
 
 "Paper §5.2.2, Algorithm 10, Julia realization of a versioned module cache: https://arxiv.org/pdf/2608.25512v1#page=69"
-loadmodule!(cache, I, url) = get!(cache, url) do
+loadmodule!(cache, I, url) = get(cache, url) do
     m = Module(gensym(:CordisSource))
     cache[url] = m
     Core.eval(m, :(const Cordis = $(@__MODULE__)))
@@ -607,7 +557,6 @@ function reload!(L::Loader, stashed; externals=Set{String}())
     cache = copy(backup)
     foreach(u -> delete!(cache, u), B)
     C = map(e -> entrycomponent(cache, L.imports, e), E)
-    C₀ = map(e -> entrycomponent(backup, L.imports, e), E)
     try
         retireentries!(L, E)
         foreach((e, c) -> instantiateentry!(L, e, c), E, C)
@@ -617,6 +566,7 @@ function reload!(L::Loader, stashed; externals=Set{String}())
         end
         L.cache = cache
     catch
+        C₀ = map(e -> entrycomponent(backup, L.imports, e), E)
         retireentries!(L, E)
         foreach((e, c) -> instantiateentry!(L, e, c), E, C₀)
         settle!(L.runtime)
