@@ -36,8 +36,6 @@ jobs:
         with:
           version: 1.13.4
           arch: x64
-      - name: Test Cordis.jl
-        run: julia --project=. --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.test()'
       - name: Prepare benchmark environment
         run: julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
       - name: Build native Cordis

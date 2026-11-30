@@ -30,7 +30,7 @@ jobs:
           version: 1.13.4
           arch: x64
       - name: Check out exact original revision
-        run: git worktree add --detach "$RUNNER_TEMP/cordis-base" 3ad7e0324e45b306b3da35de86794b2c4c612835
+        run: git worktree add --detach "$RUNNER_TEMP/cordis-base" f602b6bb5d50defbd15f1006a2edc599200d4cc3
       - name: Prepare both benchmark environments
         run: |
           for repository in "$RUNNER_TEMP/cordis-base" "$GITHUB_WORKSPACE"; do
@@ -43,6 +43,26 @@ jobs:
 
           function report(name, trial)
               println(name, ": ", median(trial.times), " ns; ", trial.memory, " bytes; ", trial.allocs, " allocations")
+          end
+
+          function activationready()
+              R = Runtime()
+              insert!(Context(R), Component(; provisions=(:value,), effects=(provide(:value, 7),)); id=:provider)
+              R
+          end
+
+          function activationstarted()
+              R = activationready()
+              @assert step!(R)
+              R
+          end
+
+          function unloading()
+              R = activationready()
+              settle!(R)
+              retire!(R, :provider)
+              @assert step!(R)
+              R
           end
 
           function kernels()
@@ -58,6 +78,9 @@ jobs:
               report("isquiescent", @benchmark isquiescent($R) evals=1 samples=1000)
               report("hasdependents", @benchmark hasdependents($R, $provider) evals=1 samples=1000)
               report("lookup", @benchmark lookup($γ, :value) evals=1 samples=1000)
+              report("begin activation", @benchmark step!(R) setup=(R=activationready()) evals=1 samples=1000)
+              report("advance activation", @benchmark step!(R) setup=(R=activationstarted()) evals=1 samples=1000)
+              report("unload", @benchmark step!(R) setup=(R=unloading()) evals=1 samples=1000)
           end
           kernels()
           JULIA
