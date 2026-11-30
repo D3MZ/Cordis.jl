@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { compareTimings } from './statistics.mjs';
+const read = name => JSON.parse(readFileSync(new URL('results/' + name + '.json', import.meta.url)));
+const original = read('169598d2f2be6fe1441122dd6462d20210ef3206');
+const naming = read('8c521ed259c5a5f745cc7f386b8ce164a158516c');
+const optimized = read('julia');
+const ids = Object.keys(original.features).sort();
+assert.deepEqual(Object.keys(naming.features).sort(), ids);
+assert.deepEqual(Object.keys(optimized.features).sort(), ids);
+assert.equal(original.cpu, naming.cpu);
+assert.equal(naming.cpu, optimized.cpu);
+assert.equal(original.version, naming.version);
+assert.equal(naming.version, optimized.version);
+const rows = ids.map(id => {
+  const first = original.features[id], second = naming.features[id], third = optimized.features[id];
+  assert.deepEqual(first.observation, second.observation);
+  assert.deepEqual(second.observation, third.observation);
+  const compare = (a, b) => compareTimings(b.timing, a.timing, ids.length * 2);
+  const record = row => [row.timing.median_ns, row.timing.allocation_bytes, row.timing.allocations];
+  return { id, original: record(first), naming: record(second), optimized: record(third), namingSpeedup: compare(first, second), optimizedSpeedup: compare(second, third) };
+});
+console.log('REVISION_COMPARISON ' + JSON.stringify({cpu: original.cpu, rows}));
+const classification = rows.find(row => row.id === 'A08');
+assert.equal(classification.optimizedSpeedup.direction, 'faster', 'Classification must improve relative to naming-only revision');
+assert.ok(classification.optimized[1] <= classification.naming[1], 'Classification must not allocate more bytes');

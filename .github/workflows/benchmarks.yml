@@ -50,6 +50,19 @@ jobs:
           npm exec --yes --package=@yarnpkg/cli-dist@4.14.1 -- yarn yakumo esbuild
       - name: Measure Cordis.jl
         run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl
+      - name: Measure original and naming-only baselines on the same runner
+        run: |
+          set -euo pipefail
+          for revision in 169598d2f2be6fe1441122dd6462d20210ef3206 8c521ed259c5a5f745cc7f386b8ce164a158516c; do
+            git fetch --no-tags origin "$revision"
+            directory="$RUNNER_TEMP/cordis-$revision"
+            git worktree add --detach "$directory" "$revision"
+            cp benchmark/Manifest.toml "$directory/benchmark/Manifest.toml"
+            (cd "$directory" && julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl)
+            cp "$directory/benchmark/results/julia.json" "benchmark/results/$revision.json"
+          done
+      - name: Compare naming and specialization against identical workloads
+        run: node benchmark/compare-revisions.mjs
       - name: Measure native Cordis
         run: node --expose-internals --unhandled-rejections=strict benchmark/run.mjs
       - name: Compare measurements
