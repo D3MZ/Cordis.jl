@@ -274,3 +274,21 @@ end
     @test fetch(worker) === R
     @test snapshots == [[:instance], Symbol[]]
 end
+
+@testset "Concrete graph reachability" begin
+    for T in (String, Symbol)
+        nodes = T.(("root", "child", "leaf", "excluded"))
+        root, child, leaf, excluded = nodes
+        graph = Dict(root => (child, excluded), child => (root, leaf), excluded => (T("hidden"),))
+        roots = (root,)
+        declined = Set((excluded,))
+        expected = Set((root, child, leaf))
+        result = reachablemodules(graph, roots, declined)
+        @test result isa Set{T}
+        @test result == expected
+        @test reachablemodules(graph, (), declined) == Set{T}()
+        @test reachablemodules(graph, (excluded,), declined) == Set{T}()
+        @test reachablemodules(url -> get(graph, url, ()), roots, declined) == expected
+        @test declined == Set((excluded,))
+    end
+end
