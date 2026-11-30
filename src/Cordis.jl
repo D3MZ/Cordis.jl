@@ -1,10 +1,10 @@
 module Cordis
 
 import Base: insert!
-export η, twisted, track, recover, effect, effectiter, ⋄, satisfies, classifychange, equivalent
+export η, twisted, track, recover, effect, executeeffects, ⋄, satisfies, classifychange, equivalent
 export Component, Runtime, Context, Inactive, Reloading, Active, Unloading, Failed
-export insert!, retire!, step!, settle!, quiet, active, target, relied, precedence, support, provide, lookup, resolve, operate, use, effect!, notify!, isolate, intercept, patchisolation!, serve
-export Entry, Loader, reach, classify, detect, reconcile, reconcile!, reload!
+export insert!, retire!, step!, settle!, isquiescent, active, targetbindings, hasdependents, precedence, support, provide, lookup, resolve, operate, use, effect!, notify!, isolate, intercept, reassignrealms!, serve
+export Entry, Loader, reachablemodules, classifymodules, detectstaleentries, reconcile, reconcile!, reload!
 
 "Paper §3.1.2, Theorem 10, p. 13: https://arxiv.org/pdf/2608.25512v1#page=13"
 η(γ) = (γ, identity)
@@ -38,27 +38,27 @@ function effect(e)
 end
 
 "Paper §3.1.3, Definition 18, Eq. (18), finite sequence: https://arxiv.org/pdf/2608.25512v1#page=16"
-effectiter(γ₀, E::Tuple) = foldl(track, E; init=η(γ₀))
+executeeffects(γ₀, E::Tuple) = foldl(track, E; init=η(γ₀))
 
 "Paper §3.1.3, Definitions 17–18, continuation form: https://arxiv.org/pdf/2608.25512v1#page=15"
 continuation(i::Union{Nothing,Function}) = i
 continuation(E::Tuple) = foldr(E; init=nothing) do e, i
     γ -> begin
-        δ, g = land(e(γ))
+        δ, g = awaitresult(e(γ))
         (δ, g, i)
     end
 end
 
-land(x) = x
-land(t::Task) = fetch(t)
-landed(g) = γ -> land(Base.invokelatest(g, γ))
+awaitresult(x) = x
+awaitresult(t::Task) = fetch(t)
+awaitinverse(g) = γ -> awaitresult(Base.invokelatest(g, γ))
 
 "Paper Algorithm 1 and Eq. (18), pp. 16, 59: https://arxiv.org/pdf/2608.25512v1#page=59"
-function effectiter(γ₀, i::Function; guard=() -> true)
+function executeeffects(γ₀, i::Function; guard=() -> true)
     γ, φ = η(γ₀)
     while !isnothing(i) && guard()
-        γ, g, i = land(i(γ))
-        φ = φ ∘ landed(g)
+        γ, g, i = awaitresult(i(γ))
+        φ = φ ∘ awaitinverse(g)
     end
     (γ, φ)
 end
@@ -104,19 +104,19 @@ end
 
 struct Context{R}
     runtime::R
-    n::Union{Nothing,Symbol}
+    id::Union{Nothing,Symbol}
     scope::Scope
 end
 
 "Paper §3.2.3, Definition 25, Eq. (26): https://arxiv.org/pdf/2608.25512v1#page=20"
-isolate(γ::Context, k, r=gensym(k)) = Context(γ.runtime, γ.n, Scope(γ.scope; ρ=Dict(k => r)))
+isolate(γ::Context, k, r=gensym(k)) = Context(γ.runtime, γ.id, Scope(γ.scope; ρ=Dict(k => r)))
 
 "Paper §3.2.3, Definition 27, Eq. (28): https://arxiv.org/pdf/2608.25512v1#page=20"
-intercept(γ::Context, k, ν) = Context(γ.runtime, γ.n, Scope(γ.scope; ι=Dict(k => ν)))
+intercept(γ::Context, k, ν) = Context(γ.runtime, γ.id, Scope(γ.scope; ι=Dict(k => ν)))
 
 "Paper §3.3.1, Definition 29, Eq. (30), binding and operation interface: https://arxiv.org/pdf/2608.25512v1#page=21"
 mutable struct Binding
-    n::Symbol
+    provider::Symbol
     k::Symbol
     scope::Scope
     v::Any
@@ -129,108 +129,108 @@ specification(d::Tuple) = Dict{Symbol,Any}(k => (;) for k in d)
 specification(d::Union{NamedTuple,AbstractDict}) = Dict{Symbol,Any}(pairs(d))
 
 "Paper §4.1, Definition 48, Eq. (42): https://arxiv.org/pdf/2608.25512v1#page=31"
-Component(; d=(), p=(), e=()) = (; d=specification(d), p=Tuple(p), e=continuation(e))
+Component(; dependencies=(), provisions=(), effects=()) = (; dependencies=specification(dependencies), provisions=Tuple(provisions), effects=continuation(effects))
 
 @enum Phase Inactive Reloading Active Unloading Failed
 
 "Paper §4.1, Definition 49, Eqs. (43)–(44), and §4.4 failure extension: https://arxiv.org/pdf/2608.25512v1#page=32"
 mutable struct Fiber
-    n::Symbol
-    π::Union{Nothing,Symbol}
-    d::Dict{Symbol,Any}
-    p::Tuple{Vararg{Symbol}}
-    e::Union{Nothing,Function}
+    id::Symbol
+    parent::Union{Nothing,Symbol}
+    dependencies::Dict{Symbol,Any}
+    provisions::Tuple{Vararg{Symbol}}
+    effects::Union{Nothing,Function}
     scope::Scope
-    σ::Dict{Symbol,Binding}
-    τ::Bool
-    θ::Phase
-    ω::Dict{Symbol,Binding}
-    T::Union{Nothing,Dict{Symbol,Binding}}
-    i::Union{Nothing,Function}
-    φ::Function
-    γ::Context
+    bindings::Dict{Symbol,Binding}
+    retired::Bool
+    phase::Phase
+    committed::Dict{Symbol,Binding}
+    target::Union{Nothing,Dict{Symbol,Binding}}
+    continuation::Union{Nothing,Function}
+    recovery::Function
+    context::Context
     failure::Union{Nothing,Base.CapturedException}
 end
 
 "Paper §4.1, Definition 50, Eq. (45): https://arxiv.org/pdf/2608.25512v1#page=32"
 struct Runtime
-    F::Dict{Symbol,Fiber}
-    N::Vector{Symbol}
+    fibers::Dict{Symbol,Fiber}
+    order::Vector{Symbol}
     scope::Scope
 end
 
 Runtime() = Runtime(Dict{Symbol,Fiber}(), Symbol[], Scope())
 Context(R::Runtime) = Context(R, nothing, R.scope)
-context(R, f) = Context(R, f.n, f.scope)
-fibers(R) = map(n -> R.F[n], R.N)
-active(R) = filter(f -> f.θ === Active, fibers(R))
-installed(f) = f.θ ∈ (Reloading, Active, Unloading)
+context(R, f) = Context(R, f.id, f.scope)
+fibers(R) = map(n -> R.fibers[n], R.order)
+active(R) = filter(f -> f.phase === Active, fibers(R))
+installed(f) = f.phase ∈ (Reloading, Active, Unloading)
 bindingkey(b) = (b.k, realm(b.scope, b.k))
 
 "Paper §4.1, Eq. (46), published coeffect projection: https://arxiv.org/pdf/2608.25512v1#page=33"
-projection(R) = Dict{Tuple{Symbol,Symbol},Binding}(bindingkey(b) => b for f in active(R) for b in values(f.σ))
+activebindings(R) = Dict{Tuple{Symbol,Symbol},Binding}(bindingkey(b) => b for f in active(R) for b in values(f.bindings))
 
 "Paper §4.2.2, Definition 53, Eq. (48): https://arxiv.org/pdf/2608.25512v1#page=35"
-function target(R, f)
-    σ = projection(R)
+function targetbindings(R, f)
+    σ = activebindings(R)
     ρ(k) = (k, realm(f.scope, k))
-    (f.τ || !(map(ρ, collect(keys(f.d))) ⊆ keys(σ))) ? nothing : Dict{Symbol,Binding}(k => σ[ρ(k)] for k in keys(f.d))
+    (f.retired || !(map(ρ, collect(keys(f.dependencies))) ⊆ keys(σ))) ? nothing : Dict{Symbol,Binding}(k => σ[ρ(k)] for k in keys(f.dependencies))
 end
 
 "Paper §4.2.2, Definition 54, Eq. (50): https://arxiv.org/pdf/2608.25512v1#page=36"
-relied(R, n) = any(f -> f.n != n && installed(f) && any(b -> b.n == n, values(f.ω)), fibers(R))
+hasdependents(R, n) = any(f -> f.id != n && installed(f) && any(b -> b.provider == n, values(f.committed)), fibers(R))
 
 "Paper §4.2.2, Definition 53, Eq. (49), and §4.4: https://arxiv.org/pdf/2608.25512v1#page=35"
-quiet(R) = all(f -> f.θ === Failed || (f.θ === Inactive && isnothing(target(R, f))) || (f.θ === Active && target(R, f) == f.ω), fibers(R))
+isquiescent(R) = all(f -> f.phase === Failed || (f.phase === Inactive && isnothing(targetbindings(R, f))) || (f.phase === Active && targetbindings(R, f) == f.committed), fibers(R))
 
 "Paper Algorithm 5, lines 1–5, target refresh: https://arxiv.org/pdf/2608.25512v1#page=62"
-refresh!(R, f) = (f.T = target(R, f); f)
+refresh!(R, f) = (f.target = targetbindings(R, f); f)
 
 "Paper Algorithm 3, reactive notification: https://arxiv.org/pdf/2608.25512v1#page=61"
 function notify!(γ::Context, K)
     R = γ.runtime
-    Q = filter(f -> any(k -> haskey(f.d, k) && realm(f.scope, k) == realm(γ.scope, k), K), fibers(R))
+    Q = filter(f -> any(k -> haskey(f.dependencies, k) && realm(f.scope, k) == realm(γ.scope, k), K), fibers(R))
     foreach(f -> refresh!(R, f), Q)
-    map(f -> f.n, Q)
+    map(f -> f.id, Q)
 end
 
 "Paper O-Insert and §4.4, single-source provisions within realms: https://arxiv.org/pdf/2608.25512v1#page=34"
-provisions(R) = [(k, realm(f.scope, k)) for f in fibers(R) for k in f.p]
+provisions(R) = [(k, realm(f.scope, k)) for f in fibers(R) for k in f.provisions]
 
 "Paper O-Insert, p. 34: https://arxiv.org/pdf/2608.25512v1#page=34"
-function insert!(γ::Context, c; n=gensym(:fiber), scope=Scope(γ.scope))
+function insert!(γ::Context, c; id=gensym(:fiber), scope=Scope(γ.scope))
     R = γ.runtime
-    n ∉ keys(R.F) || throw(ArgumentError("Duplicate fiber identity"))
-    (isnothing(γ.n) || haskey(R.F, γ.n)) || throw(ArgumentError("Parent fiber does not exist"))
-    P = [(k, realm(scope, k)) for k in c.p]
+    id ∉ keys(R.fibers) || throw(ArgumentError("Duplicate fiber identity"))
+    (isnothing(γ.id) || haskey(R.fibers, γ.id)) || throw(ArgumentError("Parent fiber does not exist"))
+    P = [(k, realm(scope, k)) for k in c.provisions]
     (allunique(P) && isdisjoint(P, provisions(R))) || throw(ArgumentError("Conflicting provisions in one realm"))
-    f = Fiber(n, γ.n, c.d, c.p, c.e, scope, Dict{Symbol,Binding}(), false, Inactive, Dict{Symbol,Binding}(), nothing, c.e, identity, Context(R, n, scope), nothing)
-    R.F[n] = f
-    push!(R.N, n)
+    f = Fiber(id, γ.id, c.dependencies, c.provisions, c.effects, scope, Dict{Symbol,Binding}(), false, Inactive, Dict{Symbol,Binding}(), nothing, c.effects, identity, Context(R, id, scope), nothing)
+    R.fibers[id] = f
+    push!(R.order, id)
     refresh!(R, f)
-    n
+    id
 end
 
 "Paper O-Retire, p. 34: https://arxiv.org/pdf/2608.25512v1#page=34"
-retire!(R::Runtime, f::Fiber) = (f.τ = true; refresh!(R, f); f.n)
-retire!(R::Runtime, n::Symbol) = retire!(R, R.F[n])
+retire!(R::Runtime, f::Fiber) = (f.retired = true; refresh!(R, f); f.id)
+retire!(R::Runtime, n::Symbol) = retire!(R, R.fibers[n])
 
 "Paper Definition 52 and Algorithm 4, pp. 35, 62: https://arxiv.org/pdf/2608.25512v1#page=62"
-function use(γ::Context, c; n=gensym(:fiber))
-    insert!(γ, c; n)
-    f = γ.runtime.F[n]
-    (γ, δ -> (retire!(γ.runtime, f); δ), n)
+function use(γ::Context, c; id=gensym(:fiber))
+    insert!(γ, c; id)
+    f = γ.runtime.fibers[id]
+    (γ, δ -> (retire!(γ.runtime, f); δ), id)
 end
 
 "Paper Algorithm 2, get/set, and Eq. (26): https://arxiv.org/pdf/2608.25512v1#page=60"
 function provide(k, v; ψ=(v, μ) -> v, combine=merge, ε=(;))
     γ -> begin
-        f = γ.runtime.F[γ.n]
-        (k ∈ f.p && realm(f.scope, k) == realm(γ.scope, k)) || throw(ArgumentError("Undeclared provision: $k"))
-        !haskey(f.σ, k) || throw(ArgumentError("Duplicate binding: $k"))
-        f.σ[k] = Binding(f.n, k, f.scope, v, (v, μ) -> ψ(v, μ), (a, b) -> combine(a, b), ε)
+        f = γ.runtime.fibers[γ.id]
+        (k ∈ f.provisions && realm(f.scope, k) == realm(γ.scope, k)) || throw(ArgumentError("Undeclared provision: $k"))
+        !haskey(f.bindings, k) || throw(ArgumentError("Duplicate binding: $k"))
+        f.bindings[k] = Binding(f.id, k, f.scope, v, (v, μ) -> ψ(v, μ), (a, b) -> combine(a, b), ε)
         notify!(γ, (k,))
-        (γ, δ -> (delete!(f.σ, k); notify!(γ, (k,)); δ))
+        (γ, δ -> (delete!(f.bindings, k); notify!(γ, (k,)); δ))
     end
 end
 
@@ -239,20 +239,20 @@ readbinding(γ, b, μ) = b.ψ(b.v, metadata(γ.scope, b.k, μ, b.combine, b.ε))
 
 "Paper Algorithm 2, reflective coeffect access: https://arxiv.org/pdf/2608.25512v1#page=60"
 function lookup(γ::Context, k)
-    b = projection(γ.runtime)[(k, realm(γ.scope, k))]
+    b = activebindings(γ.runtime)[(k, realm(γ.scope, k))]
     readbinding(γ, b, b.ε)
 end
 
 "Paper Algorithm 6, committed-view ancestor resolution: https://arxiv.org/pdf/2608.25512v1#page=64"
 function resolvebinding(γ::Context, k)
-    n = γ.n
+    n = γ.id
     while !isnothing(n)
-        f = γ.runtime.F[n]
+        f = γ.runtime.fibers[n]
         last(realmowner(γ.scope, k)) === last(realmowner(f.scope, k)) || throw(KeyError(k))
-        haskey(f.ω, k) && return (f.ω[k], f.d[k])
-        haskey(f.d, k) && throw(ArgumentError("Inactive dependency: $k"))
-        haskey(f.σ, k) && return (f.σ[k], f.σ[k].ε)
-        n = f.π
+        haskey(f.committed, k) && return (f.committed[k], f.dependencies[k])
+        haskey(f.dependencies, k) && throw(ArgumentError("Inactive dependency: $k"))
+        haskey(f.bindings, k) && return (f.bindings[k], f.bindings[k].ε)
+        n = f.parent
     end
     throw(KeyError(k))
 end
@@ -273,7 +273,7 @@ end
 
 "Paper Algorithm 1, tracked effect group and selective disposer: https://arxiv.org/pdf/2608.25512v1#page=59"
 function effect!(γ::Context, E; guard=() -> true)
-    f = γ.runtime.F[γ.n]
+    f = γ.runtime.fibers[γ.id]
     φ = Ref{Function}(identity)
     armed = Ref(true)
     dispose = δ -> begin
@@ -284,73 +284,73 @@ function effect!(γ::Context, E; guard=() -> true)
             δ
         end
     end
-    f.φ = f.φ ∘ dispose
+    f.recovery = f.recovery ∘ dispose
     i = continuation(E)
     while armed[] && guard() && !isnothing(i)
-        γ, g, i = land(Base.invokelatest(i, γ))
-        φ[] = φ[] ∘ landed(g)
+        γ, g, i = awaitresult(Base.invokelatest(i, γ))
+        φ[] = φ[] ∘ awaitinverse(g)
     end
     dispose
 end
 
 "Paper L-Begin, p. 36: https://arxiv.org/pdf/2608.25512v1#page=36"
-function begin!(R, f)
-    f.ω = f.T
-    f.i = f.e
-    f.φ = identity
-    f.γ = context(R, f)
-    f.θ = Reloading
+function beginactivation!(R, f)
+    f.committed = f.target
+    f.continuation = f.effects
+    f.recovery = identity
+    f.context = context(R, f)
+    f.phase = Reloading
 end
 
 "Paper L-Leave/L-Divert, p. 37: https://arxiv.org/pdf/2608.25512v1#page=37"
-leave!(R, f) = (f.θ = Unloading; notify!(context(R, f), keys(f.σ)))
+begindeactivation!(R, f) = (f.phase = Unloading; notify!(context(R, f), keys(f.bindings)))
 
 "Paper L-Iter/L-Finish and §4.4 failure/asynchrony, pp. 36, 55–56: https://arxiv.org/pdf/2608.25512v1#page=36"
-function advance!(R, f)
-    if !isnothing(f.i)
+function advanceactivation!(R, f)
+    if !isnothing(f.continuation)
         try
-            δ, g, i = land(Base.invokelatest(f.i, f.γ))
-            f.γ = δ
-            f.φ = f.φ ∘ landed(g)
-            f.i = i
+            δ, g, i = awaitresult(Base.invokelatest(f.continuation, f.context))
+            f.context = δ
+            f.recovery = f.recovery ∘ awaitinverse(g)
+            f.continuation = i
         catch exception
             f.failure = Base.CapturedException(exception, catch_backtrace())
-            leave!(R, f)
+            begindeactivation!(R, f)
         end
     end
     refresh!(R, f)
-    if f.θ === Reloading
-        if f.T != f.ω
-            leave!(R, f)
-        elseif isnothing(f.i)
-            f.θ = Active
-            notify!(context(R, f), keys(f.σ))
+    if f.phase === Reloading
+        if f.target != f.committed
+            begindeactivation!(R, f)
+        elseif isnothing(f.continuation)
+            f.phase = Active
+            notify!(context(R, f), keys(f.bindings))
         end
     end
 end
 
 "Paper L-Unload, p. 37, and §4.4 failure extension: https://arxiv.org/pdf/2608.25512v1#page=37"
 function unload!(R, f)
-    f.γ = first(recover((f.γ, f.φ)))
-    f.φ = identity
-    empty!(f.ω)
-    f.i = f.e
-    f.θ = isnothing(f.failure) ? Inactive : Failed
+    f.context = first(recover((f.context, f.recovery)))
+    f.recovery = identity
+    empty!(f.committed)
+    f.continuation = f.effects
+    f.phase = isnothing(f.failure) ? Inactive : Failed
 end
 
 "Paper O-Remove, p. 34: https://arxiv.org/pdf/2608.25512v1#page=34"
-removable(R, f) = f.τ && f.θ ∈ (Inactive, Failed) && isempty(f.σ) && all(child -> child.π != f.n, fibers(R))
+removable(R, f) = f.retired && f.phase ∈ (Inactive, Failed) && isempty(f.bindings) && all(child -> child.parent != f.id, fibers(R))
 
 "Paper §4.2, nine transition rules; Algorithm 5, pp. 62–63: https://arxiv.org/pdf/2608.25512v1#page=34"
 function step!(R::Runtime)
     F = fibers(R)
     foreach(f -> refresh!(R, f), F)
     rules = (
-        (f -> f.θ ∈ (Active, Reloading) && f.T != f.ω, f -> leave!(R, f)),
-        (f -> f.θ === Unloading && !relied(R, f.n), f -> unload!(R, f)),
-        (f -> f.θ === Reloading, f -> advance!(R, f)),
-        (f -> f.θ === Inactive && !isnothing(f.T), f -> begin!(R, f)),
-        (f -> removable(R, f), f -> (delete!(R.F, f.n); filter!(!=(f.n), R.N)))
+        (f -> f.phase ∈ (Active, Reloading) && f.target != f.committed, f -> begindeactivation!(R, f)),
+        (f -> f.phase === Unloading && !hasdependents(R, f.id), f -> unload!(R, f)),
+        (f -> f.phase === Reloading, f -> advanceactivation!(R, f)),
+        (f -> f.phase === Inactive && !isnothing(f.target), f -> beginactivation!(R, f)),
+        (f -> removable(R, f), f -> (delete!(R.fibers, f.id); filter!(!=(f.id), R.order)))
     )
     for (enabled, apply) in rules
         j = findfirst(enabled, F)
@@ -363,14 +363,14 @@ function step!(R::Runtime)
 end
 
 "Paper §4.3.4, Definition 72, Eq. (59), with realm-qualified keys: https://arxiv.org/pdf/2608.25512v1#page=49"
-precedence(m::Fiber, n::Fiber) = !isdisjoint(((k, realm(m.scope, k)) for k in m.p), ((k, realm(n.scope, k)) for k in keys(n.d)))
+precedence(m::Fiber, n::Fiber) = !isdisjoint(((k, realm(m.scope, k)) for k in m.provisions), ((k, realm(n.scope, k)) for k in keys(n.dependencies)))
 
 "Paper §4.3.5, Definition 74, Eq. (62), finite least support fixed point: https://arxiv.org/pdf/2608.25512v1#page=51"
 function support(R::Runtime)
     F = fibers(R)
     foldl(F; init=Set{Symbol}()) do A, _
-        K = Set((k, realm(f.scope, k)) for f in F for k in f.p if f.n ∈ A)
-        A ∪ Set(f.n for f in F if !f.τ && (isnothing(f.π) || f.π ∈ A) && all(k -> (k, realm(f.scope, k)) ∈ K, keys(f.d)))
+        K = Set((k, realm(f.scope, k)) for f in F for k in f.provisions if f.id ∈ A)
+        A ∪ Set(f.id for f in F if !f.retired && (isnothing(f.parent) || f.parent ∈ A) && all(k -> (k, realm(f.scope, k)) ∈ K, keys(f.dependencies)))
     end
 end
 
@@ -382,10 +382,10 @@ function settle!(R::Runtime)
 end
 
 "Paper Algorithm 7, derived realm migration, Eqs. (25), (64): https://arxiv.org/pdf/2608.25512v1#page=66"
-function patchisolation!(γ::Context, ρ′)
+function reassignrealms!(γ::Context, ρ′)
     R = γ.runtime
     F = fibers(R)
-    T = map(f -> target(R, f), F)
+    T = map(f -> targetbindings(R, f), F)
     ρ = γ.scope.ρ
     ρ′ = Dict{Symbol,Symbol}(pairs(ρ′))
     K = union(keys(ρ), keys(ρ′))
@@ -397,7 +397,7 @@ function patchisolation!(γ::Context, ρ′)
         throw(ArgumentError("Realm reassignment conflicts with an existing provision"))
     end
     foreach(f -> refresh!(R, f), F)
-    (; keys=Δ, affected=[f.n for (f, T₀) in zip(F, T) if f.T != T₀])
+    (; keys=Δ, affected=[f.id for (f, T₀) in zip(F, T) if f.target != T₀])
 end
 
 "Paper §4.2, orchestration inputs and lifecycle settlement: https://arxiv.org/pdf/2608.25512v1#page=34"
@@ -416,7 +416,7 @@ imports(I::AbstractDict, u) = get(I, u, ())
 imports(I, u) = I(u)
 
 "Paper Algorithm 9, get_dependencies, transitive reachability excluding declined nodes: https://arxiv.org/pdf/2608.25512v1#page=68"
-function reach(I, roots, X)
+function reachablemodules(I, roots, X)
     B = Set{Any}()
     P = setdiff(Set(roots), X)
     while !isempty(P)
@@ -427,9 +427,9 @@ function reach(I, roots, X)
 end
 
 "Paper Algorithm 8, fixed-point module classification: https://arxiv.org/pdf/2608.25512v1#page=67"
-function classify(stashed, externals, I)
+function classifymodules(stashed, externals, I)
     B, X = Set(stashed), Set(externals)
-    P = reach(I, Set(v for u in B for v in imports(I, u)), B ∪ X)
+    P = reachablemodules(I, Set(v for u in B for v in imports(I, u)), B ∪ X)
     while !isempty(P)
         B′ = Set(u for u in P if !isdisjoint(imports(I, u), B))
         X′ = Set(u for u in setdiff(P, B′) if imports(I, u) ⊆ X)
@@ -441,9 +441,9 @@ function classify(stashed, externals, I)
 end
 
 "Paper Algorithm 9, stale-entry detection: https://arxiv.org/pdf/2608.25512v1#page=68"
-function detect(entries, B, X, I)
+function detectstaleentries(entries, B, X, I)
     foldl(entries; init=(copy(B), ())) do (B, S), entry
-        R = reach(I, (entry.url,), X)
+        R = reachablemodules(I, (entry.url,), X)
         isdisjoint(R, B) ? (B, S) : (B ∪ R, (S..., entry))
     end
 end
@@ -496,7 +496,7 @@ end
 
 function retireentries!(L, entries)
     R = L.runtime
-    N = [L.instances[e.id] for e in entries if haskey(L.instances, e.id) && haskey(R.F, L.instances[e.id])]
+    N = [L.instances[e.id] for e in entries if haskey(L.instances, e.id) && haskey(R.fibers, L.instances[e.id])]
     foreach(n -> retire!(R, n), N)
     settle!(R)
     foreach(e -> delete!(L.instances, e.id), entries)
@@ -519,8 +519,8 @@ end
 
 "Paper Algorithm 10, transactional module reload: https://arxiv.org/pdf/2608.25512v1#page=69"
 function reload!(L::Loader, stashed; externals=Set{String}())
-    B, X = classify(stashed, externals, L.imports)
-    B, stale = detect(values(L.entries), B, X, L.imports)
+    B, X = classifymodules(stashed, externals, L.imports)
+    B, stale = detectstaleentries(values(L.entries), B, X, L.imports)
     E = filter(e -> !e.disabled, stale)
     backup = L.cache
     cache = copy(backup)
@@ -532,8 +532,8 @@ function reload!(L::Loader, stashed; externals=Set{String}())
         foreach((e, c) -> instantiateentry!(L, e, c), E, C)
         settle!(L.runtime)
         for e in E
-            f = L.runtime.F[L.instances[e.id]]
-            f.θ === Failed && throw(f.failure.ex)
+            f = L.runtime.fibers[L.instances[e.id]]
+            f.phase === Failed && throw(f.failure.ex)
         end
         L.cache = cache
     catch

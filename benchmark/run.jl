@@ -3,16 +3,16 @@ using Cordis, BenchmarkTools, JSON3, Statistics
 const inventory = JSON3.read(read(joinpath(@__DIR__, "features.json"), String))
 
 effectstage(events, value, inverse=γ -> -value) = γ -> (push!(events, value); (γ, δ -> (push!(events, inverse(δ)); δ)))
-provider(k, v) = Component(; p=(k,), e=(provide(k, v),))
-install(γ, c; n=gensym(:fiber)) = (insert!(γ, c; n); settle!(γ.runtime); n)
+provider(k, v) = Component(; provisions=(k,), effects=(provide(k, v),))
+install(γ, c; id=gensym(:fiber)) = (insert!(γ, c; id); settle!(γ.runtime); id)
 remove(R, n) = (retire!(R, n); settle!(R))
-running(R, n) = Int(R.F[n].θ === Active)
+running(R, n) = Int(R.fibers[n].phase === Active)
 
 function tracking()
     R = Runtime()
     n = install(Context(R), Component())
     events = Int[]
-    γ = R.F[n].γ
+    γ = R.fibers[n].context
     dispose = effect!(γ, (effectstage(events, 1), effectstage(events, 2)))
     dispose(γ)
     dispose(γ)
@@ -26,7 +26,7 @@ function coeffects()
     n = install(γ, provider(:value, 7))
     value = lookup(γ, :value)
     remove(R, n)
-    [value, Int(!haskey(Cordis.projection(R), (:value, :value)))]
+    [value, Int(!haskey(Cordis.activebindings(R), (:value, :value)))]
 end
 
 function notification()
@@ -34,8 +34,8 @@ function notification()
     γ = Context(R)
     left, right = isolate(γ, :value, :left), isolate(γ, :value, :right)
     events, states = Int[], Int[]
-    m = install(left, Component(; d=(:value,), e=(effectstage(events, 1),)))
-    q = install(right, Component(; d=(:value,)))
+    m = install(left, Component(; dependencies=(:value,), effects=(effectstage(events, 1),)))
+    q = install(right, Component(; dependencies=(:value,)))
     append!(states, (running(R, m), running(R, q)))
     n = install(left, provider(:value, 1))
     append!(states, (running(R, m), running(R, q)))
@@ -50,9 +50,9 @@ function instantiation()
     R = Runtime()
     γ = Context(R)
     events = Int[]
-    child = Component(; e=(effectstage(events, 1),))
-    parent = Component(; e=(γ -> begin
-        δ, g, _ = use(γ, child; n=:child)
+    child = Component(; effects=(effectstage(events, 1),))
+    parent = Component(; effects=(γ -> begin
+        δ, g, _ = use(γ, child; id=:child)
         (δ, g)
     end,))
     n = install(γ, parent)
@@ -65,9 +65,9 @@ function lifecycle()
     R = Runtime()
     γ = Context(R)
     events = Int[]
-    p = Component(; p=(:value,), e=(effectstage(events, 1), provide(:value, 1)))
+    p = Component(; provisions=(:value,), effects=(effectstage(events, 1), provide(:value, 1)))
     n = install(γ, p)
-    m = install(γ, Component(; d=(:value,), e=(effectstage(events, 2, γ -> -2 * resolve(γ, :value)),)))
+    m = install(γ, Component(; dependencies=(:value,), effects=(effectstage(events, 2, γ -> -2 * resolve(γ, :value)),)))
     remove(R, n)
     n′ = install(γ, p)
     remove(R, n′)
@@ -80,8 +80,8 @@ function access()
     γ = Context(R)
     n = install(γ, provider(:value, 4))
     events = Int[]
-    child = Component(; e=(γ -> (push!(events, resolve(γ, :value)); η(γ)),))
-    parent = Component(; d=(:value,), e=(γ -> begin
+    child = Component(; effects=(γ -> (push!(events, resolve(γ, :value)); η(γ)),))
+    parent = Component(; dependencies=(:value,), effects=(γ -> begin
         push!(events, resolve(γ, :value))
         δ, g, _ = use(γ, child)
         (δ, g)
@@ -97,21 +97,21 @@ function migration()
     γ = Context(R)
     entry = isolate(γ, :value, :old)
     n = install(entry, provider(:value, 1))
-    m = install(entry, Component(; d=(:value,)))
-    q = install(isolate(γ, :value, :old), Component(; d=(:value,)))
-    k = install(isolate(γ, :value, :new), Component(; d=(:value,)))
-    binding = R.F[m].ω[:value]
-    patchisolation!(entry, Dict(:value => :new))
+    m = install(entry, Component(; dependencies=(:value,)))
+    q = install(isolate(γ, :value, :old), Component(; dependencies=(:value,)))
+    k = install(isolate(γ, :value, :new), Component(; dependencies=(:value,)))
+    binding = R.fibers[m].committed[:value]
+    reassignrealms!(entry, Dict(:value => :new))
     settle!(R)
-    observation = [lookup(entry, :value), running(R, m), running(R, q), running(R, k), Int(R.F[m].ω[:value] === binding)]
-    foreach(f -> retire!(R, f.n), collect(values(R.F)))
+    observation = [lookup(entry, :value), running(R, m), running(R, q), running(R, k), Int(R.fibers[m].committed[:value] === binding)]
+    foreach(f -> retire!(R, f.id), collect(values(R.fibers)))
     settle!(R)
     observation
 end
 
 function classification()
     I = Dict("changed" => ("dependent", "leaf"), "dependent" => ("changed",), "leaf" => ("external",), "external" => ())
-    B, X = classify(("changed",), ("external",), I)
+    B, X = classifymodules(("changed",), ("external",), I)
     [length(B), length(X), Int("changed" ∈ B), Int("dependent" ∈ B), Int("leaf" ∈ X), Int("external" ∈ X)]
 end
 
@@ -121,8 +121,8 @@ function staleselection()
         entry = joinpath(directory, "entry.jl")
         other = joinpath(directory, "other.jl")
         write(dependency, "value() = 1\n")
-        write(entry, "component(config) = Cordis.Component(; p=(:value,), e=(Cordis.provide(:value, dependency.value()),))\n")
-        write(other, "component(config) = Cordis.Component(; p=(:other,), e=(Cordis.provide(:other, 9),))\n")
+        write(entry, "component(config) = Cordis.Component(; provisions=(:value,), effects=(Cordis.provide(:value, dependency.value()),))\n")
+        write(other, "component(config) = Cordis.Component(; provisions=(:other,), effects=(Cordis.provide(:other, 9),))\n")
         I = Dict(entry => [dependency], dependency => String[], other => String[])
         L = Loader(I)
         γ = Context(L.runtime)
@@ -140,7 +140,7 @@ end
 function transaction()
     mktempdir() do directory
         entry = joinpath(directory, "entry.jl")
-        source(value) = "component(config) = Cordis.Component(; p=(:value,), e=(Cordis.provide(:value, $value),))\n"
+        source(value) = "component(config) = Cordis.Component(; provisions=(:value,), effects=(Cordis.provide(:value, $value),))\n"
         write(entry, source(1))
         L = Loader(Dict(entry => String[]))
         γ = Context(L.runtime)
