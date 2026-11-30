@@ -3,59 +3,98 @@ using Cordis, BenchmarkTools, JSON3, Statistics
 const inventory = JSON3.read(read(joinpath(@__DIR__, "features.json"), String))
 const samples = 1000
 
-effect(events, value, inverse=() -> -value) = γ -> begin
+effectstage(events, value, inverse=γ -> -value) = γ -> begin
     push!(events, value)
-    (γ, δ -> (push!(events, inverse()); δ))
+    (γ, δ -> (push!(events, inverse(δ)); δ))
 end
-component(id, events, value; dependencies=()) = Component(id, value; dependencies, effects=(effect(events, value),))
-runconfig(configurations, publish=identity) = serve(map(configuration -> ((), () -> configuration), configurations), publish)
 
 function lifecycle()
+    R = Runtime()
     events = Int[]
-    instance = component(:instance, events, 1)
-    runconfig(((instance,), ()))
+    n = insert!(Context(R), Component(; e=(effectstage(events, 1),)))
+    settle!(R)
+    retire!(R, n)
+    settle!(R)
     events
 end
 
 function independent()
+    R = Runtime()
+    γ = Context(R)
     events = Int[]
-    first = component(:first, events, 1)
-    second = component(:second, events, 2)
-    runconfig(((first,), (first, second), (second,), ()))
+    n = insert!(γ, Component(; e=(effectstage(events, 1),)))
+    settle!(R)
+    m = insert!(γ, Component(; e=(effectstage(events, 2),)))
+    settle!(R)
+    retire!(R, n)
+    settle!(R)
+    retire!(R, m)
+    settle!(R)
     events
 end
 
 function pending()
+    R = Runtime()
+    γ = Context(R)
     events = Int[]
     states = Int[]
-    provider = Component(:provider, 1)
-    consumer = component(:consumer, events, 1; dependencies=(provider,))
-    runconfig(((consumer,), (consumer, provider), (consumer,), ()), active -> push!(states, Int(any(instance -> instance.id === :consumer, active))))
+    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 1),)))
+    settle!(R)
+    push!(states, Int(R.F[m].θ === Active))
+    n = insert!(γ, Component(; p=(:value,), e=(provide(:value, 1),)))
+    settle!(R)
+    push!(states, Int(R.F[m].θ === Active))
+    retire!(R, n)
+    settle!(R)
+    push!(states, Int(R.F[m].θ === Active))
+    retire!(R, m)
+    settle!(R)
+    push!(states, Int(haskey(R.F, m)))
     vcat(states, events)
 end
 
 function withdrawal()
+    R = Runtime()
+    γ = Context(R)
     events = Int[]
-    provider = component(:provider, events, 1)
-    consumer = Component(:consumer, 2; dependencies=(provider,), effects=(effect(events, 2, () -> -2 * provider.service),))
-    runconfig(((provider,), (provider, consumer), (consumer,), ()))
+    n = insert!(γ, Component(; p=(:value,), e=(effectstage(events, 1), provide(:value, 1))))
+    settle!(R)
+    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 2, γ -> -2 * resolve(γ, :value)),)))
+    settle!(R)
+    retire!(R, n)
+    settle!(R)
+    retire!(R, m)
+    settle!(R)
     events
 end
 
 function replacement()
+    R = Runtime()
+    γ = Context(R)
     events = Int[]
-    provider = Component(:provider, 1)
-    consumer = component(:consumer, events, 1; dependencies=(provider,))
-    following = Component(:replacement, 1)
-    nextconsumer = component(:nextconsumer, events, 1; dependencies=(following,))
-    runconfig(((provider,), (provider, consumer), (consumer,), (following, nextconsumer), ()))
+    provider = Component(; p=(:value,), e=(provide(:value, 1),))
+    n = insert!(γ, provider)
+    settle!(R)
+    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 1),)))
+    settle!(R)
+    retire!(R, n)
+    settle!(R)
+    n′ = insert!(γ, provider)
+    settle!(R)
+    retire!(R, n′)
+    settle!(R)
+    retire!(R, m)
+    settle!(R)
     events
 end
 
 function effects()
+    R = Runtime()
     events = Int[]
-    instance = Component(:effects, events; effects=(effect(events, 1), effect(events, 2)))
-    runconfig(((instance,), ()))
+    n = insert!(Context(R), Component(; e=(effectstage(events, 1), effectstage(events, 2))))
+    settle!(R)
+    retire!(R, n)
+    settle!(R)
     events
 end
 
