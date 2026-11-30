@@ -3,7 +3,11 @@ using Cordis, BenchmarkTools, JSON3, Statistics
 const inventory = JSON3.read(read(joinpath(@__DIR__, "features.json"), String))
 const samples = 1000
 
-component(id, events, value; dependencies=()) = Component(id, value; dependencies, load=(() -> push!(events, value),), unload=(() -> push!(events, -value),))
+effect(events, value, inverse=() -> -value) = γ -> begin
+    push!(events, value)
+    (γ, δ -> (push!(events, inverse()); δ))
+end
+component(id, events, value; dependencies=()) = Component(id, value; dependencies, effects=(effect(events, value),))
 runconfig(configurations, publish=identity) = serve(map(configuration -> ((), () -> configuration), configurations), publish)
 
 function lifecycle()
@@ -33,7 +37,7 @@ end
 function withdrawal()
     events = Int[]
     provider = component(:provider, events, 1)
-    consumer = Component(:consumer, 2; dependencies=(provider,), load=(() -> push!(events, 2),), unload=(() -> push!(events, -2 * provider.service),))
+    consumer = Component(:consumer, 2; dependencies=(provider,), effects=(effect(events, 2, () -> -2 * provider.service),))
     runconfig(((provider,), (provider, consumer), (consumer,), ()))
     events
 end
@@ -50,7 +54,7 @@ end
 
 function effects()
     events = Int[]
-    instance = Component(:effects, events; load=(() -> push!(events, 1), () -> push!(events, 2)), unload=(() -> push!(events, -2), () -> push!(events, -1)))
+    instance = Component(:effects, events; effects=(effect(events, 1), effect(events, 2)))
     runconfig(((instance,), ()))
     events
 end
