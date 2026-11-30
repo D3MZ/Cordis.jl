@@ -6,6 +6,10 @@ on:
     paths-ignore:
       - README.md
       - benchmark/results/**
+  pull_request:
+    paths-ignore:
+      - README.md
+      - benchmark/results/**
   workflow_dispatch:
 
 permissions:
