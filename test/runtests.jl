@@ -12,6 +12,13 @@ using Test
     @test recover((γₙ, φ)) == (γ₀, identity)
     @test recover((e₂ ⋄ e₁)(γ₀)) == (γ₀, identity)
     @test recover(track(f, g)(η(γ₀))) == (γ₀, identity)
+    γ₁, φ₁ = track(f, g)(η(γ₀))
+    @test γ₁ == 10
+    @test recover(track((γ₁, φ₁), 13, δ -> δ - 3)) == η(γ₀)
+    calls = Ref(0)
+    counted(γ) = (calls[] += 1; e₁(γ))
+    @test recover(track(η(γ₀), counted)) == η(γ₀)
+    @test calls[] == 1
     forward, inverse = twisted((first ∘ e₂, δ -> δ - 3), (f, g))
     @test inverse(forward(γ₀)) == γ₀
     Δ, h = effect(e₁)(η(γ₀))
@@ -178,6 +185,15 @@ end
     retire!(R, n)
     settle!(R)
     @test events == [1, 2, -2, -1]
+
+    empty!(events)
+    n = insert!(γ, Component(; effects=(stage(1),)))
+    settle!(R)
+    effect!(R.fibers[n].context, (stage(2), stage(3)))
+    effect!(R.fibers[n].context, (stage(4),))
+    retire!(R, n)
+    settle!(R)
+    @test events == [1, 2, 3, 4, -4, -3, -2, -1]
 
     empty!(events)
     failure = insert!(γ, Component(; effects=(stage(1), γ -> error("failed"), stage(2))))

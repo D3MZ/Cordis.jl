@@ -12,14 +12,17 @@ export Entry, Loader, reachablemodules, classifymodules, detectstaleentries, rec
 "Paper §3.1.1, Definition 1, Eq. (4): https://arxiv.org/pdf/2608.25512v1#page=9"
 twisted((f₁, g₁), (f₂, g₂)) = (f₁ ∘ f₂, g₂ ∘ g₁)
 
+"Paper §3.1.1, Definition 3, Eq. (6), with the forward result already evaluated: https://arxiv.org/pdf/2608.25512v1#page=10"
+track((γ, φ), δ, g) = (δ, φ ∘ g)
+
 "Paper §3.1.1, Definition 3, Eq. (6): https://arxiv.org/pdf/2608.25512v1#page=10"
-track(f, g) = state -> (f(first(state)), last(state) ∘ g)
+track(f, g) = ((γ, φ),) -> track((γ, φ), f(γ), g)
 
 "Paper §3.1.2, Definition 12, Eq. (14), forward projection: https://arxiv.org/pdf/2608.25512v1#page=13"
 function track(state::Tuple, eᵢ)
-    γ, φ = state
+    γ, _ = state
     γᵢ, gᵢ = eᵢ(γ)
-    (γᵢ, φ ∘ gᵢ)
+    track(state, γᵢ, gᵢ)
 end
 
 "Paper §3.1.1, Definition 6, Eq. (9): https://arxiv.org/pdf/2608.25512v1#page=11"
@@ -30,10 +33,9 @@ recover((γ, φ)) = (φ(γ), identity)
 
 "Paper §3.1.2, Definition 12, Eq. (14): https://arxiv.org/pdf/2608.25512v1#page=13"
 function effect(e)
-    state -> begin
-        γ, φ = state
+    ((γ, φ),) -> begin
         δ, g = e(γ)
-        ((δ, φ ∘ g), track(g, first ∘ e))
+        (track((γ, φ), δ, g), track(g, first ∘ e))
     end
 end
 
@@ -57,8 +59,8 @@ awaitinverse(g) = γ -> awaitresult(Base.invokelatest(g, γ))
 function executeeffects(γ₀, i::Function; guard=() -> true)
     γ, φ = η(γ₀)
     while !isnothing(i) && guard()
-        γ, g, i = awaitresult(i(γ))
-        φ = φ ∘ awaitinverse(g)
+        δ, g, i = awaitresult(i(γ))
+        γ, φ = track((γ, φ), δ, awaitinverse(g))
     end
     (γ, φ)
 end
@@ -284,11 +286,11 @@ function effect!(γ::Context, E; guard=() -> true)
             δ
         end
     end
-    f.recovery = f.recovery ∘ dispose
+    _, f.recovery = track((γ, f.recovery), γ, dispose)
     i = continuation(E)
     while armed[] && guard() && !isnothing(i)
-        γ, g, i = awaitresult(Base.invokelatest(i, γ))
-        φ[] = φ[] ∘ awaitinverse(g)
+        δ, g, i = awaitresult(Base.invokelatest(i, γ))
+        γ, φ[] = track((γ, φ[]), δ, awaitinverse(g))
     end
     dispose
 end
@@ -297,8 +299,7 @@ end
 function beginactivation!(R, f)
     f.committed = f.target
     f.continuation = f.effects
-    f.recovery = identity
-    f.context = context(R, f)
+    f.context, f.recovery = η(context(R, f))
     f.phase = Reloading
 end
 
@@ -310,8 +311,7 @@ function advanceactivation!(R, f)
     if !isnothing(f.continuation)
         try
             δ, g, i = awaitresult(Base.invokelatest(f.continuation, f.context))
-            f.context = δ
-            f.recovery = f.recovery ∘ awaitinverse(g)
+            f.context, f.recovery = track((f.context, f.recovery), δ, awaitinverse(g))
             f.continuation = i
         catch exception
             f.failure = Base.CapturedException(exception, catch_backtrace())
@@ -331,8 +331,7 @@ end
 
 "Paper L-Unload, p. 37, and §4.4 failure extension: https://arxiv.org/pdf/2608.25512v1#page=37"
 function unload!(R, f)
-    f.context = first(recover((f.context, f.recovery)))
-    f.recovery = identity
+    f.context, f.recovery = recover((f.context, f.recovery))
     empty!(f.committed)
     f.continuation = f.effects
     f.phase = isnothing(f.failure) ? Inactive : Failed
