@@ -403,9 +403,11 @@ end
 "Paper §4.2, orchestration inputs and lifecycle settlement: https://arxiv.org/pdf/2608.25512v1#page=34"
 function serve(R::Runtime, updates, publish=identity)
     foreach(updates) do update
-        update(R)
-        settle!(R)
-        publish(active(R))
+        Base.invokelatest() do
+            update(R)
+            settle!(R)
+            publish(active(R))
+        end
     end
     R
 end
@@ -480,7 +482,12 @@ function loadmodule!(cache, I, url)
     m
 end
 
-entrycomponent(cache, I, entry) = Base.invokelatest(getfield(loadmodule!(cache, I, entry.url), :component), entry.config)
+function entrycomponent(cache, I, entry)
+    m = loadmodule!(cache, I, entry.url)
+    Base.invokelatest() do
+        getfield(m, :component)(entry.config)
+    end
+end
 
 function instantiateentry!(L, entry, c)
     scope = Scope(L.runtime.scope; ρ=entry.ρ, ι=entry.ι)
