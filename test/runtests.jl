@@ -308,3 +308,5 @@ end
         @test declined == Set((excluded,))
     end
 end
+
+include("iteration.jl")
