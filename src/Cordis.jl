@@ -130,7 +130,7 @@ Component(; dependencies=(), provisions=(), effects=()) = (; dependencies=specif
 @enum Phase Inactive Reloading Active Unloading Failed
 
 "Paper §4.1, Definition 49, Eqs. (43)–(44), and §4.4 failure extension: https://arxiv.org/pdf/2608.25512v1#page=32"
-mutable struct Fiber
+mutable struct Fiber{R}
     id::Symbol
     parent::Union{Nothing,Symbol}
     dependencies::Dict{Symbol,Any}
@@ -144,18 +144,18 @@ mutable struct Fiber
     target::Union{Nothing,Dict{Symbol,Binding}}
     continuation::Union{Nothing,Function}
     recovery::Function
-    context::Context
+    context::Context{R}
     failure::Union{Nothing,Base.CapturedException}
 end
 
 "Paper §4.1, Definition 50, Eq. (45): https://arxiv.org/pdf/2608.25512v1#page=32"
 struct Runtime
-    fibers::Dict{Symbol,Fiber}
+    fibers::Dict{Symbol,Fiber{Runtime}}
     order::Vector{Symbol}
     scope::Scope
 end
 
-Runtime() = Runtime(Dict{Symbol,Fiber}(), Symbol[], Scope())
+Runtime() = Runtime(Dict{Symbol,Fiber{Runtime}}(), Symbol[], Scope())
 Context(R::Runtime) = Context(R, nothing, R.scope)
 context(R, f) = Context(R, f.id, f.scope)
 fibers(R) = (R.fibers[n] for n in R.order)
@@ -176,7 +176,7 @@ end
 hasdependents(R, n) = any(f -> f.id != n && installed(f) && any(b -> b.provider == n, values(f.committed)), fibers(R))
 
 "Paper §4.2.2, Definition 53, Eq. (49), and §4.4: https://arxiv.org/pdf/2608.25512v1#page=35"
-isquiescent(R) = all(f -> f.phase === Failed || (f.phase === Inactive && isnothing(targetbindings(R, f))) || (f.phase === Active && targetbindings(R, f) == f.committed), fibers(R))
+isquiescent(R) = all(f -> f.phase === Failed || (f.phase === Inactive && isnothing(f.target)) || (f.phase === Active && f.target == f.committed), fibers(R))
 
 "Paper Algorithm 5, lines 1–5, target refresh: https://arxiv.org/pdf/2608.25512v1#page=62"
 refresh!(R, f, σ=activebindings(R)) = (f.target = targetbindings(R, f, σ); f)
@@ -206,7 +206,7 @@ function insert!(γ::Context, c; id=gensym(:fiber), scope=Scope(γ.scope))
 end
 
 "Paper O-Retire, p. 34: https://arxiv.org/pdf/2608.25512v1#page=34"
-retire!(R::Runtime, f::Fiber) = (f.retired = true; refresh!(R, f); f.id)
+retire!(R::Runtime, f::Fiber) = (f.retired = true; f.target = nothing; f.id)
 retire!(R::Runtime, n::Symbol) = retire!(R, R.fibers[n])
 
 "Paper Definition 52 and Algorithm 4, pp. 35, 62: https://arxiv.org/pdf/2608.25512v1#page=62"
@@ -365,7 +365,7 @@ end
 function reassignrealms!(γ::Context, ρ′)
     R = γ.runtime
     F = fibers(R)
-    T = map(f -> targetbindings(R, f), F)
+    T = [f.target for f in F]
     ρ = γ.scope.ρ
     ρ′ = Dict{Symbol,Symbol}(pairs(ρ′))
     K = union(keys(ρ), keys(ρ′))
@@ -376,7 +376,8 @@ function reassignrealms!(γ::Context, ρ′)
         γ.scope.ρ = ρ
         throw(ArgumentError("Realm reassignment conflicts with an existing provision"))
     end
-    foreach(f -> refresh!(R, f), F)
+    σ = activebindings(R)
+    foreach(f -> refresh!(R, f, σ), F)
     (; keys=Δ, affected=[f.id for (f, T₀) in zip(F, T) if f.target != T₀])
 end
 
@@ -416,10 +417,10 @@ function classifymodules(stashed, externals, I)
     P = reachablemodules(I, Set(v for u in B for v in imports(I, u)), B ∪ X)
     while !isempty(P)
         B′ = Set(u for u in P if !isdisjoint(imports(I, u), B))
-        X′ = Set(u for u in setdiff(P, B′) if imports(I, u) ⊆ X)
-        isempty(B′ ∪ X′) && break
+        X′ = Set(u for u in P if u ∉ B′ && imports(I, u) ⊆ X)
+        isempty(B′) && isempty(X′) && break
         B, X = B ∪ B′, X ∪ X′
-        P = setdiff(P, B′ ∪ X′)
+        setdiff!(P, B′, X′)
     end
     (B, X ∪ P)
 end
@@ -509,8 +510,7 @@ function reload!(L::Loader, stashed; externals=Set{String}())
         retireentries!(L, E)
         foreach((e, c) -> instantiateentry!(L, e, c), E, C)
         settle!(L.runtime)
-        for e in E
-            f = L.runtime.fibers[L.instances[e.id]]
+        for f in (L.runtime.fibers[L.instances[e.id]] for e in E)
             f.phase === Failed && throw(f.failure.ex)
         end
         L.cache = cache
