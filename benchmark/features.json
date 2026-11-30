@@ -2,64 +2,133 @@
   "reference_commit": "7e04ed8263a2d73c039468eead7e0254dc97da8c",
   "features": [
     {
-      "id": "C01",
-      "operation": "Single component activation and disposal",
-      "expected": [
-        1,
-        -1
-      ]
-    },
-    {
-      "id": "C02",
-      "operation": "Two independent instances; selective removal",
-      "expected": [
-        1,
-        2,
-        -1,
-        -2
-      ]
-    },
-    {
-      "id": "C03",
-      "operation": "Missing dependency; activation on provision and withdrawal",
-      "expected": [
-        0,
-        1,
-        0,
-        0,
-        1,
-        -1
-      ]
-    },
-    {
-      "id": "C04",
-      "operation": "Required service; consumer cleanup before provider cleanup",
+      "id": "A01",
+      "algorithm": 1,
+      "operation": "Effect tracking — two yielded inverses, selective disposal",
       "expected": [
         1,
         2,
         -2,
         -1
-      ]
+      ],
+      "samples": 1000
     },
     {
-      "id": "C05",
-      "operation": "Equal-valued provider replacement; consumer restart",
+      "id": "A02",
+      "algorithm": 2,
+      "operation": "Coeffect operations — provision, lookup, revocation",
       "expected": [
+        7,
+        1
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A03",
+      "algorithm": 3,
+      "operation": "Reactive notification — dependency activation and withdrawal across realms",
+      "expected": [
+        0,
+        0,
         1,
-        -1,
+        0,
+        0,
+        0,
         1,
         -1
-      ]
+      ],
+      "samples": 1000
     },
     {
-      "id": "C06",
-      "operation": "Two effects; reverse-ordered cleanup",
+      "id": "A04",
+      "algorithm": 4,
+      "operation": "Component instantiation — child creation and parent retirement",
+      "expected": [
+        1,
+        1,
+        -1
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A05",
+      "algorithm": 5,
+      "operation": "Component lifecycle — provider replacement and ordered consumer cleanup",
       "expected": [
         1,
         2,
         -2,
+        -1,
+        1,
+        2,
+        -2,
         -1
-      ]
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A06",
+      "algorithm": 6,
+      "operation": "Context access — committed dependency inherited by child",
+      "expected": [
+        4,
+        4
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A07",
+      "algorithm": 7,
+      "operation": "Isolation reassignment — migrate binding, old/new consumers",
+      "expected": [
+        1,
+        1,
+        0,
+        1,
+        1
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A08",
+      "algorithm": 8,
+      "operation": "Module classification — accepted and declined graph nodes",
+      "expected": [
+        2,
+        2,
+        1,
+        1,
+        1,
+        1
+      ],
+      "samples": 1000
+    },
+    {
+      "id": "A09",
+      "algorithm": 9,
+      "operation": "Stale-entry detection — transitive change, unrelated entry retained (reload path)",
+      "expected": [
+        1,
+        9,
+        1,
+        2,
+        9,
+        1
+      ],
+      "samples": 64
+    },
+    {
+      "id": "A10",
+      "algorithm": 10,
+      "operation": "Transactional module reload — commit and failed-import rollback",
+      "expected": [
+        1,
+        2,
+        1,
+        2,
+        1
+      ],
+      "samples": 64
     }
   ]
 }

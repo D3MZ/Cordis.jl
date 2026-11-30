@@ -13,10 +13,13 @@ assert.equal(cordis.threads, 1);
 assert.equal(cordis.reference_commit, inventory.reference_commit);
 const display = value => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, useGrouping: false }).format(value);
 const formatInteger = value => value.toLocaleString('en-US');
+assert.deepEqual(inventory.features.map(feature => feature.algorithm), Array.from({ length: 10 }, (_, index) => index + 1));
 const rows = inventory.features.map(feature => {
   const native = julia.features[feature.id];
   const upstream = cordis.features[feature.id];
   assert.deepEqual(native.observation, feature.expected);
+  assert.equal(native.timing.samples, feature.samples);
+  assert.equal(upstream.timing.samples, feature.samples);
   assert.deepEqual(upstream.observation, feature.expected);
   const comparison = compareTimings(native.timing, upstream.timing, inventory.features.length);
   assert.notEqual(comparison.direction, 'unverified');
@@ -26,10 +29,10 @@ const rows = inventory.features.map(feature => {
 });
 const header = '# Benchmarks\n\n';
 const metadata = '<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/' + julia.revision + '">' + julia.revision.slice(0, 12) + '</a> · <a href="https://github.com/cordiverse/cordis/tree/' + cordis.reference_commit + '">upstream Cordis ' + cordis.cordis_version + '</a> · ' + rows.length + '/' + rows.length + ' matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>\n' + julia.version + ' / Node ' + cordis.version + ' · ' + julia.cpu + ' · one execution thread · GC enabled.</sub>\n';
-const table = '<table>\n<thead>\n<tr><th rowspan="2">ID</th><th rowspan="2">Measured operation</th><th rowspan="2">Speedup</th><th colspan="3">Cordis.jl</th><th>Cordis</th></tr>\n<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>\n</thead>\n<tbody>\n';
+const table = '<table>\n<thead>\n<tr><th rowspan="2">Algorithm</th><th rowspan="2">Measured operation</th><th rowspan="2">Speedup</th><th colspan="3">Cordis.jl</th><th>Cordis</th></tr>\n<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>\n</thead>\n<tbody>\n';
 const cell = value => '<td align="right">' + value + '</td>';
-const body = rows.map(row => '<tr><td>' + row.id + '</td><td>' + row.operation + '</td>' + [row.speedupLabel, display(row.native.timing.median_ns / 1e6), formatInteger(row.native.timing.allocation_bytes), formatInteger(row.native.timing.allocations), display(row.upstream.timing.median_ns / 1e6)].map(cell).join('') + '</tr>').join('\n');
+const body = rows.map(row => '<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=' + [59,60,61,62,62,64,66,67,68,69][row.algorithm - 1] + '">' + row.algorithm + '</a></td><td>' + row.operation + '</td>' + [row.speedupLabel, display(row.native.timing.median_ns / 1e6), formatInteger(row.native.timing.allocation_bytes), formatInteger(row.native.timing.allocations), display(row.upstream.timing.median_ns / 1e6)].map(cell).join('') + '</tr>').join('\n');
 const correspondence = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n## Mathematical correspondence\n')[1];
 assert.ok(correspondence);
-writeFileSync(new URL('../README.md', import.meta.url), header + table + body + '\n</tbody>\n</table>\n\n' + metadata + '\n## Mathematical correspondence\n' + correspondence);
+writeFileSync(new URL('../README.md', import.meta.url), header + table + body + '\n</tbody>\n</table>\n\n' + metadata + '\n' + "<sub>Each row measures a matched observable path, not a microbenchmark of isolated pseudocode. A08 calls native Cordis HMR classification with an explicit loaded-graph fixture. A09 includes stale detection and replacement; A10 includes a successful reload and failed-import recovery. A09–A10 include fresh temporary-file setup, loading and cleanup in both runtimes. Speedup uses unrounded medians; — indicates an inconclusive comparison or pending measurement.</sub>\n" + '\n## Mathematical correspondence\n' + correspondence);
 writeFileSync(new URL('results/latest.json', import.meta.url), JSON.stringify({ julia_version: julia.version, node_version: cordis.version, source_revision: julia.revision, reference_commit: cordis.reference_commit, cpu: julia.cpu, rows }, null, 2) + '\n');
