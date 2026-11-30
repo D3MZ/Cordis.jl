@@ -97,7 +97,10 @@ end
 realm(s, k) = first(realmowner(s, k))
 
 metadata(::Nothing, k, μ, combine, ε) = μ
-metadata(s::Scope, k, μ, combine::C, ε) where C = combine(metadata(s.parent, k, μ, combine, ε), get(s.ι, k, ε))
+function metadata(s::Scope, k, μ, combine::C, ε) where C
+    ν = get(s.ι, k, ε)
+    combine(metadata(s.parent, k, μ, combine, ε), ν)
+end
 
 struct Context{R}
     runtime::R
