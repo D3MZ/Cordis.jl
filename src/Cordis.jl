@@ -416,14 +416,19 @@ imports(I::AbstractDict, u) = get(I, u, ())
 imports(I, u) = I(u)
 
 "Paper Algorithm 9, get_dependencies, transitive reachability excluding declined nodes: https://arxiv.org/pdf/2608.25512v1#page=68"
-function reachablemodules(I, roots, X)
-    B = Set{Any}()
-    P = setdiff(Set(roots), X)
-    while !isempty(P)
-        B = B ∪ P
-        P = setdiff(Set(v for u in P for v in imports(I, u)), B ∪ X)
+reachablemodules(I, roots, X) = reachablemodules(I, roots, X, Any)
+reachablemodules(I::AbstractDict{T}, roots, X) where T = reachablemodules(I, roots, X, T)
+
+function reachablemodules(I, roots, X, ::Type{T}) where T
+    reachable = Set{T}()
+    pending = collect(T, roots)
+    while !isempty(pending)
+        moduleurl = pop!(pending)
+        (moduleurl ∈ reachable || moduleurl ∈ X) && continue
+        push!(reachable, moduleurl)
+        append!(pending, imports(I, moduleurl))
     end
-    B
+    reachable
 end
 
 "Paper Algorithm 8, fixed-point module classification: https://arxiv.org/pdf/2608.25512v1#page=67"
