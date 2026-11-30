@@ -6,19 +6,17 @@
 <tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>
 </thead>
 <tbody>
-<tr><td>C01</td><td>Single component activation and disposal</td><td align="right">1829×</td><td align="right">0.000136</td><td align="right">272</td><td align="right">5</td><td align="right">0.2487</td></tr>
-<tr><td>C02</td><td>Two independent instances; selective removal</td><td align="right">228×</td><td align="right">0.001232</td><td align="right">2,368</td><td align="right">36</td><td align="right">0.281</td></tr>
-<tr><td>C03</td><td>Missing dependency; activation on provision and withdrawal</td><td align="right">139×</td><td align="right">0.00194</td><td align="right">2,240</td><td align="right">39</td><td align="right">0.2697</td></tr>
-<tr><td>C04</td><td>Required service; consumer cleanup before provider cleanup</td><td align="right">276.8×</td><td align="right">0.001309</td><td align="right">3,264</td><td align="right">34</td><td align="right">0.3622</td></tr>
-<tr><td>C05</td><td>Equal-valued provider replacement; consumer restart</td><td align="right">148.6×</td><td align="right">0.002177</td><td align="right">3,312</td><td align="right">54</td><td align="right">0.3234</td></tr>
-<tr><td>C06</td><td>Two effects; reverse-ordered cleanup</td><td align="right">1241×</td><td align="right">0.000202</td><td align="right">496</td><td align="right">12</td><td align="right">0.2507</td></tr>
+<tr><td>C01</td><td>Single component activation and disposal</td><td align="right">592.2×</td><td align="right">0.000401</td><td align="right">320</td><td align="right">9</td><td align="right">0.2375</td></tr>
+<tr><td>C02</td><td>Two independent instances; selective removal</td><td align="right">104.3×</td><td align="right">0.002704</td><td align="right">3,696</td><td align="right">58</td><td align="right">0.2819</td></tr>
+<tr><td>C03</td><td>Missing dependency; activation on provision and withdrawal</td><td align="right">63.89×</td><td align="right">0.004221</td><td align="right">2,992</td><td align="right">53</td><td align="right">0.2696</td></tr>
+<tr><td>C04</td><td>Required service; consumer cleanup before provider cleanup</td><td align="right">111.9×</td><td align="right">0.003184</td><td align="right">5,600</td><td align="right">54</td><td align="right">0.3563</td></tr>
+<tr><td>C05</td><td>Equal-valued provider replacement; consumer restart</td><td align="right">69.46×</td><td align="right">0.004581</td><td align="right">4,608</td><td align="right">81</td><td align="right">0.3182</td></tr>
+<tr><td>C06</td><td>Two effects; reverse-ordered cleanup</td><td align="right">692.2×</td><td align="right">0.000363</td><td align="right">624</td><td align="right">11</td><td align="right">0.2513</td></tr>
 </tbody>
 </table>
 
-<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/94ca3bb6d636f39e07c5d05241561477231d47be">94ca3bb6d636</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 6/6 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
+<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/a2126b1d745e44ead547058a2bea06f6e893d3e1">a2126b1d745e</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 6/6 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
 1.13.4 / Node v24.22.3 · Intel(R) Xeon(R) 6975P-C · one execution thread · GC enabled.</sub>
-
-<sub>Measurements above are from the linked historical source revision; effect-algebra rewrite awaiting a new run.</sub>
 
 ## Mathematical correspondence
 
