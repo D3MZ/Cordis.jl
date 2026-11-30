@@ -138,7 +138,7 @@ mutable struct Fiber
     id::Symbol
     parent::Union{Nothing,Symbol}
     dependencies::Dict{Symbol,Any}
-    provisions::Tuple{Vararg{Symbol}}
+    provisions::Vector{Symbol}
     effects::Union{Nothing,Function}
     scope::Scope
     bindings::Dict{Symbol,Binding}
@@ -146,6 +146,7 @@ mutable struct Fiber
     phase::Phase
     committed::Dict{Symbol,Binding}
     target::Union{Nothing,Dict{Symbol,Binding}}
+    targetbuffer::Dict{Symbol,Binding}
     continuation::Union{Nothing,Function}
     recovery::Function
     context::Context
@@ -157,41 +158,80 @@ struct Runtime
     fibers::Dict{Symbol,Fiber}
     order::Vector{Symbol}
     scope::Scope
+    published::Dict{Tuple{Symbol,Symbol},Binding}
 end
 
-Runtime() = Runtime(Dict{Symbol,Fiber}(), Symbol[], Scope())
+Runtime() = Runtime(Dict{Symbol,Fiber}(), Symbol[], Scope(), Dict{Tuple{Symbol,Symbol},Binding}())
 Context(R::Runtime) = Context(R, nothing, R.scope)
 context(R, f) = Context(R, f.id, f.scope)
-fibers(R) = map(n -> R.fibers[n], R.order)
-active(R) = filter(f -> f.phase === Active, fibers(R))
+fibers(R) = (R.fibers[n] for n in R.order)
+active(R) = [f for f in fibers(R) if f.phase === Active]
 installed(f) = f.phase ∈ (Reloading, Active, Unloading)
 bindingkey(b) = (b.k, realm(b.scope, b.k))
 
 "Paper §4.1, Eq. (46), published coeffect projection: https://arxiv.org/pdf/2608.25512v1#page=33"
-activebindings(R) = Dict{Tuple{Symbol,Symbol},Binding}(bindingkey(b) => b for f in active(R) for b in values(f.bindings))
+function activebindings!(σ, R)
+    empty!(σ)
+    for f in fibers(R)
+        f.phase === Active || continue
+        for b in values(f.bindings)
+            σ[bindingkey(b)] = b
+        end
+    end
+    σ
+end
+
+activebindings(R) = activebindings!(Dict{Tuple{Symbol,Symbol},Binding}(), R)
+published!(R) = activebindings!(R.published, R)
+bindingkey(f::Fiber, k) = (k, realm(f.scope, k))
 
 "Paper §4.2.2, Definition 53, Eq. (48): https://arxiv.org/pdf/2608.25512v1#page=35"
-function targetbindings(R, f)
-    σ = activebindings(R)
-    ρ(k) = (k, realm(f.scope, k))
-    (f.retired || !(map(ρ, collect(keys(f.dependencies))) ⊆ keys(σ))) ? nothing : Dict{Symbol,Binding}(k => σ[ρ(k)] for k in keys(f.dependencies))
+function targetbindings!(T, f, σ)
+    empty!(T)
+    f.retired && return nothing
+    for k in keys(f.dependencies)
+        b = get(σ, bindingkey(f, k), nothing)
+        isnothing(b) && return nothing
+        T[k] = b
+    end
+    T
 end
+
+targetbindings(R, f) = targetbindings!(Dict{Symbol,Binding}(), f, published!(R))
 
 "Paper §4.2.2, Definition 54, Eq. (50): https://arxiv.org/pdf/2608.25512v1#page=36"
 hasdependents(R, n) = any(f -> f.id != n && installed(f) && any(b -> b.provider == n, values(f.committed)), fibers(R))
 
 "Paper §4.2.2, Definition 53, Eq. (49), and §4.4: https://arxiv.org/pdf/2608.25512v1#page=35"
-isquiescent(R) = all(f -> f.phase === Failed || (f.phase === Inactive && isnothing(targetbindings(R, f))) || (f.phase === Active && targetbindings(R, f) == f.committed), fibers(R))
+function isquiescent(R)
+    σ = published!(R)
+    all(fibers(R)) do f
+        f.phase === Failed && return true
+        ready = !f.retired && all(k -> haskey(σ, bindingkey(f, k)), keys(f.dependencies))
+        f.phase === Inactive && return !ready
+        f.phase === Active && ready && length(f.committed) == length(f.dependencies) && all(k -> get(f.committed, k, nothing) === σ[bindingkey(f, k)], keys(f.dependencies))
+    end
+end
 
 "Paper Algorithm 5, lines 1–5, target refresh: https://arxiv.org/pdf/2608.25512v1#page=62"
-refresh!(R, f) = (f.target = targetbindings(R, f); f)
+refresh!(f::Fiber, σ) = (f.target = targetbindings!(f.targetbuffer, f, σ); f)
+refresh!(R::Runtime, f::Fiber) = refresh!(f, published!(R))
+
+function refreshall!(R)
+    σ = published!(R)
+    foreach(f -> refresh!(f, σ), fibers(R))
+end
 
 "Paper Algorithm 3, reactive notification: https://arxiv.org/pdf/2608.25512v1#page=61"
-function notify!(γ::Context, K)
+function notify!(γ::Context, K, ids=Symbol[])
     R = γ.runtime
-    Q = filter(f -> any(k -> haskey(f.dependencies, k) && realm(f.scope, k) == realm(γ.scope, k), K), fibers(R))
-    foreach(f -> refresh!(R, f), Q)
-    map(f -> f.id, Q)
+    σ = published!(R)
+    for f in fibers(R)
+        any(k -> haskey(f.dependencies, k) && realm(f.scope, k) == realm(γ.scope, k), K) || continue
+        refresh!(f, σ)
+        isnothing(ids) || push!(ids, f.id)
+    end
+    ids
 end
 
 "Paper O-Insert and §4.4, single-source provisions within realms: https://arxiv.org/pdf/2608.25512v1#page=34"
@@ -204,7 +244,9 @@ function insert!(γ::Context, c; id=gensym(:fiber), scope=Scope(γ.scope))
     (isnothing(γ.id) || haskey(R.fibers, γ.id)) || throw(ArgumentError("Parent fiber does not exist"))
     P = [(k, realm(scope, k)) for k in c.provisions]
     (allunique(P) && isdisjoint(P, provisions(R))) || throw(ArgumentError("Conflicting provisions in one realm"))
-    f = Fiber(id, γ.id, c.dependencies, c.provisions, c.effects, scope, Dict{Symbol,Binding}(), false, Inactive, Dict{Symbol,Binding}(), nothing, c.effects, identity, Context(R, id, scope), nothing)
+    committed = sizehint!(Dict{Symbol,Binding}(), length(c.dependencies))
+    targetbuffer = sizehint!(Dict{Symbol,Binding}(), length(c.dependencies))
+    f = Fiber(id, γ.id, c.dependencies, collect(Symbol, c.provisions), c.effects, scope, Dict{Symbol,Binding}(), false, Inactive, committed, nothing, targetbuffer, c.effects, identity, Context(R, id, scope), nothing)
     R.fibers[id] = f
     push!(R.order, id)
     refresh!(R, f)
@@ -229,8 +271,8 @@ function provide(k, v; ψ=(v, μ) -> v, combine=merge, ε=(;))
         (k ∈ f.provisions && realm(f.scope, k) == realm(γ.scope, k)) || throw(ArgumentError("Undeclared provision: $k"))
         !haskey(f.bindings, k) || throw(ArgumentError("Duplicate binding: $k"))
         f.bindings[k] = Binding(f.id, k, f.scope, v, (v, μ) -> ψ(v, μ), (a, b) -> combine(a, b), ε)
-        notify!(γ, (k,))
-        (γ, δ -> (delete!(f.bindings, k); notify!(γ, (k,)); δ))
+        notify!(γ, (k,), nothing)
+        (γ, δ -> (delete!(f.bindings, k); notify!(γ, (k,), nothing); δ))
     end
 end
 
@@ -239,7 +281,7 @@ readbinding(γ, b, μ) = b.ψ(b.v, metadata(γ.scope, b.k, μ, b.combine, b.ε))
 
 "Paper Algorithm 2, reflective coeffect access: https://arxiv.org/pdf/2608.25512v1#page=60"
 function lookup(γ::Context, k)
-    b = activebindings(γ.runtime)[(k, realm(γ.scope, k))]
+    b = published!(γ.runtime)[(k, realm(γ.scope, k))]
     readbinding(γ, b, b.ε)
 end
 
@@ -295,7 +337,7 @@ end
 
 "Paper L-Begin, p. 36: https://arxiv.org/pdf/2608.25512v1#page=36"
 function beginactivation!(R, f)
-    f.committed = f.target
+    f.committed, f.targetbuffer = f.targetbuffer, f.committed
     f.continuation = f.effects
     f.recovery = identity
     f.context = context(R, f)
@@ -303,7 +345,7 @@ function beginactivation!(R, f)
 end
 
 "Paper L-Leave/L-Divert, p. 37: https://arxiv.org/pdf/2608.25512v1#page=37"
-begindeactivation!(R, f) = (f.phase = Unloading; notify!(context(R, f), keys(f.bindings)))
+begindeactivation!(R, f) = (f.phase = Unloading; notify!(context(R, f), keys(f.bindings), nothing))
 
 "Paper L-Iter/L-Finish and §4.4 failure/asynchrony, pp. 36, 55–56: https://arxiv.org/pdf/2608.25512v1#page=36"
 function advanceactivation!(R, f)
@@ -324,7 +366,7 @@ function advanceactivation!(R, f)
             begindeactivation!(R, f)
         elseif isnothing(f.continuation)
             f.phase = Active
-            notify!(context(R, f), keys(f.bindings))
+            notify!(context(R, f), keys(f.bindings), nothing)
         end
     end
 end
@@ -341,25 +383,25 @@ end
 "Paper O-Remove, p. 34: https://arxiv.org/pdf/2608.25512v1#page=34"
 removable(R, f) = f.retired && f.phase ∈ (Inactive, Failed) && isempty(f.bindings) && all(child -> child.parent != f.id, fibers(R))
 
-"Paper §4.2, nine transition rules; Algorithm 5, pp. 62–63: https://arxiv.org/pdf/2608.25512v1#page=34"
-function step!(R::Runtime)
-    F = fibers(R)
-    foreach(f -> refresh!(R, f), F)
-    rules = (
-        (f -> f.phase ∈ (Active, Reloading) && f.target != f.committed, f -> begindeactivation!(R, f)),
-        (f -> f.phase === Unloading && !hasdependents(R, f.id), f -> unload!(R, f)),
-        (f -> f.phase === Reloading, f -> advanceactivation!(R, f)),
-        (f -> f.phase === Inactive && !isnothing(f.target), f -> beginactivation!(R, f)),
-        (f -> removable(R, f), f -> (delete!(R.fibers, f.id); filter!(!=(f.id), R.order)))
-    )
-    for (enabled, apply) in rules
-        j = findfirst(enabled, F)
-        if !isnothing(j)
-            apply(F[j])
-            return true
-        end
+function applyfirst!(R, enabled, apply)
+    for f in fibers(R)
+        enabled(R, f) || continue
+        apply(R, f)
+        return true
     end
     false
+end
+
+removefiber!(R, f) = (delete!(R.fibers, f.id); filter!(!=(f.id), R.order))
+
+"Paper §4.2, nine transition rules; Algorithm 5, pp. 62–63: https://arxiv.org/pdf/2608.25512v1#page=34"
+function step!(R::Runtime)
+    refreshall!(R)
+    applyfirst!(R, (R, f) -> f.phase ∈ (Active, Reloading) && f.target != f.committed, begindeactivation!) ||
+    applyfirst!(R, (R, f) -> f.phase === Unloading && !hasdependents(R, f.id), unload!) ||
+    applyfirst!(R, (R, f) -> f.phase === Reloading, advanceactivation!) ||
+    applyfirst!(R, (R, f) -> f.phase === Inactive && !isnothing(f.target), beginactivation!) ||
+    applyfirst!(R, removable, removefiber!)
 end
 
 "Paper §4.3.4, Definition 72, Eq. (59), with realm-qualified keys: https://arxiv.org/pdf/2608.25512v1#page=49"
@@ -396,7 +438,7 @@ function reassignrealms!(γ::Context, ρ′)
         γ.scope.ρ = ρ
         throw(ArgumentError("Realm reassignment conflicts with an existing provision"))
     end
-    foreach(f -> refresh!(R, f), F)
+    refreshall!(R)
     (; keys=Δ, affected=[f.id for (f, T₀) in zip(F, T) if f.target != T₀])
 end
 
