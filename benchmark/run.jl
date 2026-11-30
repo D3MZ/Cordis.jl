@@ -1,113 +1,190 @@
 using Cordis, BenchmarkTools, JSON3, Statistics
 
 const inventory = JSON3.read(read(joinpath(@__DIR__, "features.json"), String))
-const samples = 1000
 
-effectstage(events, value, inverse=γ -> -value) = γ -> begin
-    push!(events, value)
-    (γ, δ -> (push!(events, inverse(δ)); δ))
+effectstage(events, value, inverse=γ -> -value) = γ -> (push!(events, value); (γ, δ -> (push!(events, inverse(δ)); δ)))
+provider(k, v) = Component(; p=(k,), e=(provide(k, v),))
+install(γ, c; n=gensym(:fiber)) = (insert!(γ, c; n); settle!(γ.runtime); n)
+remove(R, n) = (retire!(R, n); settle!(R))
+running(R, n) = Int(R.F[n].θ === Active)
+
+function tracking()
+    R = Runtime()
+    n = install(Context(R), Component())
+    events = Int[]
+    γ = R.F[n].γ
+    dispose = effect!(γ, (effectstage(events, 1), effectstage(events, 2)))
+    dispose(γ)
+    dispose(γ)
+    remove(R, n)
+    events
+end
+
+function coeffects()
+    R = Runtime()
+    γ = Context(R)
+    n = install(γ, provider(:value, 7))
+    value = lookup(γ, :value)
+    remove(R, n)
+    [value, Int(!haskey(Cordis.projection(R), (:value, :value)))]
+end
+
+function notification()
+    R = Runtime()
+    γ = Context(R)
+    left, right = isolate(γ, :value, :left), isolate(γ, :value, :right)
+    events, states = Int[], Int[]
+    m = install(left, Component(; d=(:value,), e=(effectstage(events, 1),)))
+    q = install(right, Component(; d=(:value,)))
+    append!(states, (running(R, m), running(R, q)))
+    n = install(left, provider(:value, 1))
+    append!(states, (running(R, m), running(R, q)))
+    remove(R, n)
+    append!(states, (running(R, m), running(R, q)))
+    remove(R, m)
+    remove(R, q)
+    vcat(states, events)
+end
+
+function instantiation()
+    R = Runtime()
+    γ = Context(R)
+    events = Int[]
+    child = Component(; e=(effectstage(events, 1),))
+    parent = Component(; e=(γ -> begin
+        δ, g, _ = use(γ, child; n=:child)
+        (δ, g)
+    end,))
+    n = install(γ, parent)
+    started = running(R, :child)
+    remove(R, n)
+    vcat(started, events)
 end
 
 function lifecycle()
     R = Runtime()
-    events = Int[]
-    n = insert!(Context(R), Component(; e=(effectstage(events, 1),)))
-    settle!(R)
-    retire!(R, n)
-    settle!(R)
-    events
-end
-
-function independent()
-    R = Runtime()
     γ = Context(R)
     events = Int[]
-    n = insert!(γ, Component(; e=(effectstage(events, 1),)))
-    settle!(R)
-    m = insert!(γ, Component(; e=(effectstage(events, 2),)))
-    settle!(R)
-    retire!(R, n)
-    settle!(R)
-    retire!(R, m)
-    settle!(R)
+    p = Component(; p=(:value,), e=(effectstage(events, 1), provide(:value, 1)))
+    n = install(γ, p)
+    m = install(γ, Component(; d=(:value,), e=(effectstage(events, 2, γ -> -2 * resolve(γ, :value)),)))
+    remove(R, n)
+    n′ = install(γ, p)
+    remove(R, n′)
+    remove(R, m)
     events
 end
 
-function pending()
+function access()
     R = Runtime()
     γ = Context(R)
+    n = install(γ, provider(:value, 4))
     events = Int[]
-    states = Int[]
-    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 1),)))
-    settle!(R)
-    push!(states, Int(R.F[m].θ === Active))
-    n = insert!(γ, Component(; p=(:value,), e=(provide(:value, 1),)))
-    settle!(R)
-    push!(states, Int(R.F[m].θ === Active))
-    retire!(R, n)
-    settle!(R)
-    push!(states, Int(R.F[m].θ === Active))
-    retire!(R, m)
-    settle!(R)
-    push!(states, Int(haskey(R.F, m)))
-    vcat(states, events)
+    child = Component(; e=(γ -> (push!(events, resolve(γ, :value)); η(γ)),))
+    parent = Component(; d=(:value,), e=(γ -> begin
+        push!(events, resolve(γ, :value))
+        δ, g, _ = use(γ, child)
+        (δ, g)
+    end,))
+    m = install(γ, parent)
+    remove(R, m)
+    remove(R, n)
+    events
 end
 
-function withdrawal()
+function migration()
     R = Runtime()
     γ = Context(R)
-    events = Int[]
-    n = insert!(γ, Component(; p=(:value,), e=(effectstage(events, 1), provide(:value, 1))))
+    entry = isolate(γ, :value, :old)
+    n = install(entry, provider(:value, 1))
+    m = install(entry, Component(; d=(:value,)))
+    q = install(isolate(γ, :value, :old), Component(; d=(:value,)))
+    k = install(isolate(γ, :value, :new), Component(; d=(:value,)))
+    binding = R.F[m].ω[:value]
+    patchisolation!(entry, Dict(:value => :new))
     settle!(R)
-    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 2, γ -> -2 * resolve(γ, :value)),)))
+    observation = [lookup(entry, :value), running(R, m), running(R, q), running(R, k), Int(R.F[m].ω[:value] === binding)]
+    foreach(f -> retire!(R, f.n), collect(values(R.F)))
     settle!(R)
-    retire!(R, n)
-    settle!(R)
-    retire!(R, m)
-    settle!(R)
-    events
+    observation
 end
 
-function replacement()
-    R = Runtime()
-    γ = Context(R)
-    events = Int[]
-    provider = Component(; p=(:value,), e=(provide(:value, 1),))
-    n = insert!(γ, provider)
-    settle!(R)
-    m = insert!(γ, Component(; d=(:value,), e=(effectstage(events, 1),)))
-    settle!(R)
-    retire!(R, n)
-    settle!(R)
-    n′ = insert!(γ, provider)
-    settle!(R)
-    retire!(R, n′)
-    settle!(R)
-    retire!(R, m)
-    settle!(R)
-    events
+function classification()
+    I = Dict("changed" => ("dependent", "leaf"), "dependent" => ("changed",), "leaf" => ("external",), "external" => ())
+    B, X = classify(("changed",), ("external",), I)
+    [length(B), length(X), Int("changed" ∈ B), Int("dependent" ∈ B), Int("leaf" ∈ X), Int("external" ∈ X)]
 end
 
-function effects()
-    R = Runtime()
-    events = Int[]
-    n = insert!(Context(R), Component(; e=(effectstage(events, 1), effectstage(events, 2))))
-    settle!(R)
-    retire!(R, n)
-    settle!(R)
-    events
+function staleselection()
+    mktempdir() do directory
+        dependency = joinpath(directory, "dependency.jl")
+        entry = joinpath(directory, "entry.jl")
+        other = joinpath(directory, "other.jl")
+        write(dependency, "value() = 1\n")
+        write(entry, "component(config) = Cordis.Component(; p=(:value,), e=(Cordis.provide(:value, dependency.value()),))\n")
+        write(other, "component(config) = Cordis.Component(; p=(:other,), e=(Cordis.provide(:other, 9),))\n")
+        I = Dict(entry => [dependency], dependency => String[], other => String[])
+        L = Loader(I)
+        γ = Context(L.runtime)
+        reconcile!(L, (Entry(:entry, entry), Entry(:other, other)))
+        before = [lookup(γ, :value), lookup(γ, :other)]
+        unchanged = L.instances[:other]
+        write(dependency, "value() = 2\n")
+        stale = reload!(L, (dependency,))
+        observation = vcat(before, length(stale), lookup(γ, :value), lookup(γ, :other), Int(L.instances[:other] == unchanged))
+        reconcile!(L, ())
+        observation
+    end
 end
 
-function measure(callback, expected)
+function transaction()
+    mktempdir() do directory
+        entry = joinpath(directory, "entry.jl")
+        source(value) = "component(config) = Cordis.Component(; p=(:value,), e=(Cordis.provide(:value, $value),))\n"
+        write(entry, source(1))
+        L = Loader(Dict(entry => String[]))
+        γ = Context(L.runtime)
+        reconcile!(L, (Entry(:entry, entry),))
+        before = lookup(γ, :value)
+        write(entry, source(2))
+        reload!(L, (entry,))
+        after = lookup(γ, :value)
+        committed = L.cache[entry]
+        n = L.instances[:entry]
+        write(entry, "error(\"failed import\")\n")
+        aborted = try
+            reload!(L, (entry,))
+            0
+        catch exception
+            exception isa LoadError || rethrow()
+            1
+        end
+        observation = [before, after, aborted, lookup(γ, :value), Int(L.cache[entry] === committed && L.instances[:entry] == n)]
+        reconcile!(L, ())
+        observation
+    end
+end
+
+function measure(callback, expected, count)
     observation = callback()
-    @assert observation == expected
-    benchmark = @benchmarkable $callback() evals=1 samples=samples seconds=120 gctrial=false gcsample=false
+    @assert observation == expected (observation, expected)
+    for _ in 1:(count == 1000 ? 1000 : 4)
+        @assert callback() == expected
+    end
+    benchmark = @benchmarkable $callback() evals=1 samples=count seconds=600 gctrial=false gcsample=false
     trial = BenchmarkTools.run(benchmark)
-    @assert length(trial.times) == samples
-    (observation=observation, timing=(median_ns=median(trial.times), raw_ns=trial.times, samples=samples, target_samples=samples, allocation_bytes=trial.memory, allocations=trial.allocs))
+    @assert length(trial.times) == count
+    @assert callback() == expected
+    (observation=observation, timing=(median_ns=median(trial.times), raw_ns=trial.times, samples=count, target_samples=count, allocation_bytes=trial.memory, allocations=trial.allocs))
 end
 
-rows = Dict(String(feature.id) => measure(callback, collect(feature.expected)) for (feature, callback) in zip(inventory.features, (lifecycle, independent, pending, withdrawal, replacement, effects)))
+callbacks = (tracking, coeffects, notification, instantiation, lifecycle, access, migration, classification, staleselection, transaction)
+rows = Dict{String,Any}()
+for (feature, callback) in zip(inventory.features, callbacks)
+    row = measure(callback, collect(feature.expected), Int(feature.samples))
+    rows[String(feature.id)] = row
+    println(feature.id, " ", row.timing.median_ns)
+end
 report = (revision=strip(read(`git rev-parse HEAD`, String)), version=string(VERSION), cpu=first(Sys.cpu_info()).model, threads=Threads.nthreads(), features=rows)
 mkpath(joinpath(@__DIR__, "results"))
 write(joinpath(@__DIR__, "results", "julia.json"), JSON3.write(report))
