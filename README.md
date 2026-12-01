@@ -12,45 +12,28 @@ The primary measurement is the median time to run **all ten algorithms once, in 
 <sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/1d0dc78c9fe7311bd77ba41a4c103ce9d6b1d346">1d0dc78c9fe7</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
 Julia 1.14.0-beta2 / Node v24.22.3 · Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz · one Julia execution thread and one Node event loop, GC enabled · 256 measured passes after 128 warm-up passes.</sub>
 
-### In-loop timings
+### In-loop timings by algorithm
 
-| Algorithm | Measured operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
+Notation: γ = context, σ = coeffect bindings, ρ = realm mapping, ω = committed provider view, I(u) = direct imports of u.
+
+| Algorithm | Mathematical operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
 |---|---|---:|---:|---:|
-| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.01178 | 0.522 | 44.3× |
-| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.008598 | 0.5425 | 63.09× |
-| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.02114 | 0.7104 | 33.61× |
-| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.01067 | 0.5244 | 49.14× |
-| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.02735 | 0.8395 | 30.69× |
-| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.02029 | 0.6927 | 34.14× |
-| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.02969 | 0.9083 | 30.59× |
-| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.01003 | 0.01566 | 1.562× |
-| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 1.305 | 6.477 | 4.965× |
-| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 0.9836 | 6.925 | 7.04× |
+| [A01 — Effect tracking](https://arxiv.org/pdf/2608.25512v1#page=59) | Each effect yields an inverse: e(γ) = (γ′, g), where g(γ′) ≃ γ. Undo a selected effect’s stages in reverse order. | 0.01178 | 0.522 | 44.3× |
+| [A02 — Coeffect operations](https://arxiv.org/pdf/2608.25512v1#page=60) | Provide σ[ρ(k) ↦ v], read σ(ρ(k)), revoke by deleting ρ(k). | 0.008598 | 0.5425 | 63.09× |
+| [A03 — Reactive notification](https://arxiv.org/pdf/2608.25512v1#page=61) | For each changed key k, recompute only for consumers that declare k and share the provider’s realm for k. | 0.02114 | 0.7104 | 33.61× |
+| [A04 — Component instantiation](https://arxiv.org/pdf/2608.25512v1#page=62) | Instantiation creates a fresh child n under its parent; its inverse is retire(n). | 0.01067 | 0.5244 | 49.14× |
+| [A05 — Component lifecycle](https://arxiv.org/pdf/2608.25512v1#page=62) | Reconcile when target providers T<sub>n</sub> ≠ ω<sub>n</sub>; unload a provider only after its consumers release it. | 0.02735 | 0.8395 | 30.69× |
+| [A06 — Context access](https://arxiv.org/pdf/2608.25512v1#page=64) | For an admitted key k, read ω<sub>a</sub>(k) from the nearest context a on the parent chain that has a committed binding for k. | 0.02029 | 0.6927 | 34.14× |
+| [A07 — Realm reassignment](https://arxiv.org/pdf/2608.25512v1#page=66) | For keys with ρ(k) ≠ ρ′(k), move owned bindings and notify consumers whose realm match with the provider changed. | 0.02969 | 0.9083 | 30.59× |
+| [A08 — Module classification](https://arxiv.org/pdf/2608.25512v1#page=67) | Seed accepted set B with changed modules and declined set X with externals. Add unresolved u to B if I(u) ∩ B ≠ ∅, or to X if I(u) ⊆ X. Decline any remaining modules at the fixed point. | 0.01003 | 0.01566 | 1.562× |
+| [A09 — Stale-entry detection](https://arxiv.org/pdf/2608.25512v1#page=68) | Let R<sub>X</sub>(u) be the modules reachable from u without crossing X. Entry u is stale iff R<sub>X</sub>(u) ∩ B ≠ ∅; then add R<sub>X</sub>(u) to B. | 1.305 | 6.477 | 4.965× |
+| [A10 — Transactional reload](https://arxiv.org/pdf/2608.25512v1#page=69) | Invalidate cached modules in B and recreate stale entries; commit on success or restore the prior cache and instances if import fails. | 0.9836 | 6.925 | 7.04× |
 
-Julia uses one [BenchmarkTools](https://juliaci.github.io/BenchmarkTools.jl/stable/manual/) evaluation per pass; Node uses [performance.timerify](https://nodejs.org/api/perf_hooks.html#performancetimerifyfn-options) on the full asynchronous loop. Per-algorithm rows are time splits from those passes, not independently warmed trials. Both validate all ten observations after each pass, outside the timed region. A08 calls native Cordis HMR classification using a loaded-graph fixture. A09 and A10 include temporary-file setup, import, reload and cleanup; between passes, the Node harness removes only the retired fixtures’ load and resolution cache entries and restores the HMR patches installed by those fixtures. This keeps prior temporary modules from inflating later samples. These are matched observable workflows, not claims of identical internal work. A dash indicates unavailable allocation data or an inconclusive within-run comparison (simultaneous 95% intervals). Repeat runs in alternating order to distinguish code changes from machine variability.
-
-See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands. To compare Julia revisions on one machine, run the same suite in fresh processes in A/B and B/A order, then compare each pair with `node benchmark/compare.mjs BASELINE.json CANDIDATE.json`. Both pairs must show more than a 10% reduction in the whole-loop median to accept a change; slower splits are reported separately.
+See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands.
 
 ## Mathematical correspondence
 
 [Yifan Shi, Wei Zhang, Tianyi Cui — *A Programming Paradigm for Spatiotemporal Composability* (arXiv:2608.25512v1, 2026)](https://arxiv.org/abs/2608.25512) · [Paper PDF](https://arxiv.org/pdf/2608.25512v1) · [Julia implementation](src/Cordis.jl)
-
-### Algorithms
-
-Notation follows the paper: Γ context, σ coeffect bindings, ρ realm mapping, d dependencies, p provisions, φ recovery accumulator, ω committed view, I(u) direct imports. Composition f ∘ g applies g first. Each definition in the source has a paper reference.
-
-| Paper algorithm | Mathematical operation | Julia code / paradigm |
-|---|---|---|
-| [1 — Effect tracking, p. 59](https://arxiv.org/pdf/2608.25512v1#page=59) | e<sub>i</sub>(γ<sub>i-1</sub>) = (γ<sub>i</sub>, g<sub>i</sub>); g<sub>i</sub>(γ<sub>i</sub>) ≃ γ<sub>i-1</sub>; recovery g<sub>1</sub> ∘ ⋯ ∘ g<sub>n</sub> | `track`, `effect`, `executeeffects`, `effect!`, `recover`; actual yielded inverse composition and idempotent selective disposal. Serial landing of task-returning stages. A01. |
-| [2 — Coeffect operations, p. 60](https://arxiv.org/pdf/2608.25512v1#page=60) | get(k) = σ(ρ(k)); set(k, v):σ ↦ σ[ρ(k) ↦ v]; inverse σ' ↦ σ' ∖ {ρ(k)} | `provide`, `lookup`, `activebindings`, `realm`, `readbinding`; per-fiber reversible binding and realm-qualified active projection. A02, A03, A05. |
-| [3 — Reactive notification, p. 61](https://arxiv.org/pdf/2608.25512v1#page=61) | Q = {c:∃ k ∈ D<sub>c</sub> ∩ Δ, ρ<sub>c</sub>(k) = ρ<sub>source</sub>(k)}; recompute targets for Q | `notify!` selects declared dependencies in the same realm and calls `refresh!`; `step!` consumes one enabled transition. A03. |
-| [4 — Component instantiation, p. 62](https://arxiv.org/pdf/2608.25512v1#page=62) | use(c, π) ↦ n fresh; inverse retire(n) | `Component(; dependencies, provisions, effects)`, `insert!`, `use`, `retire!`; fresh identities, parent pointers and tracked retirement inverses. A04. |
-| [5 — Component lifecycle, pp. 62–63](https://arxiv.org/pdf/2608.25512v1#page=62) | T<sub>n</sub> = ⊥ if retired/unsatisfied, otherwise T<sub>n</sub>:k ↦ provider(k); reload when T<sub>n</sub> ≠ ω<sub>n</sub>; withdraw only after dependents drain | `targetbindings`, `hasdependents`, `refresh!`, `beginactivation!`, `advanceactivation!`, `begindeactivation!`, `unload!`, `step!`, `settle!`; committed views, target changes and dependency draining. Serial scheduling with task landing; no parallel fiber scheduler. A03, A05. |
-| [6 — Proxy-mediated context access, p. 64](https://arxiv.org/pdf/2608.25512v1#page=64) | m = first{a ∈ ancestors(n):k ∈ dom(ω<sub>a</sub>)}; return ω<sub>m</sub>(k), subject to declaration/admission | `resolvebinding`, `resolve`, `lookup`; committed-view ancestor traversal and explicit isolation boundaries, with native Julia function access instead of a JavaScript proxy. A06. |
-| [7 — Isolation realm reassignment, pp. 66–67](https://arxiv.org/pdf/2608.25512v1#page=66) | Δ = {k:ρ(k) ≠ ρ'(k)}; move owned bindings to new realms; notify affected consumers where ownership membership differs between consumer and provider | `reassignrealms!`, `realmowner`, `activebindings`; derived realm migration preserves bindings when both provider and dependent move. Conflicting destinations are rejected rather than migrated. A07. |
-| [8 — Module classification, pp. 67–68](https://arxiv.org/pdf/2608.25512v1#page=67) | Seed accepted B with changed modules, declined X with externals; explore unresolved imports; I(u) ∩ B ≠ ∅ ⇒ B ← B ∪ {u}; I(u) ⊆ X ⇒ X ← X ∪ {u}; unresolved at fixed point become declined | `classifymodules(stashed, externals, I)`, `reachablemodules`; set fixed point over an explicit finite import graph, unresolved cycles declined. A08. |
-| [9 — Stale-entry detection, p. 68](https://arxiv.org/pdf/2608.25512v1#page=68) | R<sub>X</sub>(u) = Reach<sub>I, V ∖ X</sub>(u); stale iff R<sub>X</sub>(u) ∩ B ≠ ∅; for each stale entry, B ← B ∪ R<sub>X</sub>(u) | `detectstaleentries(entries, B, X, I)`, `reachablemodules`; transitive imports, declined boundaries and ordered accepted-set expansion. A09. |
-| [10 — Transactional module reload, p. 69](https://arxiv.org/pdf/2608.25512v1#page=69) | Invalidate cache on B; retire/reinstantiate stale entries; on failure restore previous cache and instances | `Loader`, `loadmodule!`, `reload!`; stage fresh Julia modules and cache, retire/reinstantiate stale entries, restore previous cache and stale components on failure. Explicit graph; no global method-table rollback. A10. |
 
 ### Formal calculus and invariants
 
