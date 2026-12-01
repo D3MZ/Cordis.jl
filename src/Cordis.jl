@@ -402,10 +402,31 @@ precedence(m::Fiber, n::Fiber) = !isdisjoint(((k, realm(m.scope, k)) for k in m.
 "Paper §4.3.5, Definition 74, Eq. (62), finite least support fixed point: https://arxiv.org/pdf/2608.25512v1#page=51"
 function support(R::Runtime)
     F = fibers(R)
-    foldl(F; init=Set{Symbol}()) do A, _
-        K = Set((k, realm(f.scope, k)) for f in F for k in f.provisions if f.id ∈ A)
-        A ∪ (f.id for f in F if !f.retired && (isnothing(f.parent) || f.parent ∈ A) && all(k -> (k, realm(f.scope, k)) ∈ K, keys(f.dependencies)))
+    providers = Dict{Tuple{Symbol,Symbol},Symbol}((k, realm(f.scope, k)) => f.id for f in F for k in f.provisions)
+    dependents = Dict{Symbol,Vector{Symbol}}()
+    pending = Dict{Symbol,Int}()
+
+    for f in F
+        f.retired && continue
+        pending[f.id] = length(f.dependencies) + !isnothing(f.parent)
+        for k in keys(f.dependencies)
+            provider = get(providers, (k, realm(f.scope, k)), nothing)
+            isnothing(provider) || push!(get!(() -> Symbol[], dependents, provider), f.id)
+        end
+        isnothing(f.parent) || push!(get!(() -> Symbol[], dependents, f.parent), f.id)
     end
+
+    supported = Set{Symbol}()
+    ready = Symbol[n for (n, count) in pending if iszero(count)]
+    while !isempty(ready)
+        n = pop!(ready)
+        push!(supported, n)
+        for m in get(dependents, n, ())
+            pending[m] -= 1
+            iszero(pending[m]) && push!(ready, m)
+        end
+    end
+    supported
 end
 
 "Paper §4.3.4, Theorem 73, quiescence under its finiteness/acyclicity hypotheses: https://arxiv.org/pdf/2608.25512v1#page=49"
@@ -465,16 +486,19 @@ function reachablemodules(I, roots, X, ::Type{T}) where T
 end
 
 "Paper Algorithm 8, fixed-point module classification: https://arxiv.org/pdf/2608.25512v1#page=67"
+function reverseimports(I, nodes, allowed::Set{T}) where T
+    dependents = Dict{T,Vector{T}}()
+    for u in nodes, v in imports(I, u)
+        v ∈ allowed && push!(get!(() -> T[], dependents, v), u)
+    end
+    dependents
+end
+
 function classifymodules(stashed, externals, I)
     B, X = Set(stashed), Set(externals)
     P = reachablemodules(I, (v for u in B for v in imports(I, u)), B ∪ X)
-    while !isempty(P)
-        B′ = Set(u for u in P if !isdisjoint(imports(I, u), B))
-        isempty(B′) && break
-        B = B ∪ B′
-        setdiff!(P, B′)
-    end
-    (B, X ∪ P)
+    B = reachablemodules(reverseimports(I, P, B ∪ P), B, ())
+    (B, X ∪ setdiff!(P, B))
 end
 
 "Paper Algorithm 9, stale-entry detection: https://arxiv.org/pdf/2608.25512v1#page=68"

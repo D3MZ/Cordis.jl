@@ -188,3 +188,5 @@ end
 report = (revision=strip(read(`git rev-parse HEAD`, String)), version=string(VERSION), cpu=first(Sys.cpu_info()).model, threads=Threads.nthreads(), features=rows)
 mkpath(joinpath(@__DIR__, "results"))
 write(joinpath(@__DIR__, "results", "julia.json"), JSON3.write(report))
+
+include("graphcomparison.jl")
