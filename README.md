@@ -75,4 +75,8 @@ A01–A10 are matched lifecycle observations, not proofs of the paper’s theore
 
 Julia primitives: [collection operations](https://docs.julialang.org/en/v1/base/collections/) · [multiple dispatch](https://docs.julialang.org/en/v1/manual/methods/) · [scoped values](https://docs.julialang.org/en/v1/base/scopedvalues/) · [tasks and channels](https://docs.julialang.org/en/v1/base/parallel/) · [source inclusion](https://docs.julialang.org/en/v1/base/base/#Base.include) · [world age](https://docs.julialang.org/en/v1/manual/worldage/).
 
-The Julia realization uses a serial rule scheduler and explicit import graphs. Fresh source modules must be definition-only; arbitrary global Julia mutations and package-method changes cannot be transactionally undone. Full upstream API and scheduler parity, allocation performance and universal metatheoretic guarantees are not established by the benchmark observations.
+The Julia realization uses a serial rule scheduler and explicit import graphs. Fresh source modules must be definition-only; arbitrary global Julia mutations and package-method changes cannot be transactionally undone. Full upstream API and scheduler parity and universal metatheoretic guarantees are not established by the benchmark observations.
+
+### Optimization notes
+
+On Julia 1.13.4, A09 and A10 took about 97% of the whole-loop baseline. Compact fiber state and reusable undo storage reduced allocations but did not improve the loop. Separating namespace setup from source evaluation improved one exploratory run from 4.92 ms to 4.28 ms, short of the 2× target; neither rewrite was merged. For future work, profile source lowering on newer Julia releases and consider an explicit precompiled component path for stable code. Keep namespace setup, source evaluation, and transactional commit independently testable ([Suh’s axiomatic design](https://doi.org/10.1007/s001639870001)); do not replace fresh source imports with cached benchmark fixtures.

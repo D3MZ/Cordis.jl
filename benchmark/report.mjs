@@ -11,28 +11,62 @@ assert.equal(julia.cpu, cordis.cpu);
 assert.equal(julia.threads, 1);
 assert.equal(cordis.threads, 1);
 assert.equal(cordis.reference_commit, inventory.reference_commit);
+
 const display = value => new Intl.NumberFormat('en-US', { maximumSignificantDigits: 4, useGrouping: false }).format(value);
-const formatInteger = value => value.toLocaleString('en-US');
+const ms = timing => display(timing.median_ns / 1e6);
+const integer = value => value.toLocaleString('en-US');
+const compare = (native, upstream) => {
+  assert.equal(native.samples, inventory.suite_samples);
+  assert.equal(upstream.samples, inventory.suite_samples);
+  const comparison = compareTimings(native, upstream, inventory.features.length + 1);
+  assert.notEqual(comparison.direction, 'unverified');
+  const speedup = upstream.median_ns / native.median_ns;
+  const speedupLabel = comparison.direction === 'inconclusive' ? '—' : display(speedup) + '×';
+  return { comparison, speedup, speedupLabel };
+};
+const suite = { julia: julia.suite, cordis: cordis.suite, ...compare(julia.suite, cordis.suite) };
 assert.deepEqual(inventory.features.map(feature => feature.algorithm), Array.from({ length: 10 }, (_, index) => index + 1));
 const rows = inventory.features.map(feature => {
   const native = julia.features[feature.id];
   const upstream = cordis.features[feature.id];
   assert.deepEqual(native.observation, feature.expected);
-  assert.equal(native.timing.samples, feature.samples);
-  assert.equal(upstream.timing.samples, feature.samples);
   assert.deepEqual(upstream.observation, feature.expected);
-  const comparison = compareTimings(native.timing, upstream.timing, inventory.features.length);
-  assert.notEqual(comparison.direction, 'unverified');
-  const speedup = upstream.timing.median_ns / native.timing.median_ns;
-  const speedupLabel = comparison.direction === 'inconclusive' ? '—' : display(speedup) + '×';
-  return { ...feature, native, upstream, comparison, speedup, speedupLabel };
+  return { ...feature, native, upstream, ...compare(native.timing, upstream.timing) };
 });
-const header = '# Benchmarks\n\n';
-const metadata = '<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/' + julia.revision + '">' + julia.revision.slice(0, 12) + '</a> · <a href="https://github.com/cordiverse/cordis/tree/' + cordis.reference_commit + '">upstream Cordis ' + cordis.cordis_version + '</a> · ' + rows.length + '/' + rows.length + ' matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>\n' + julia.version + ' / Node ' + cordis.version + ' · ' + julia.cpu + ' · one execution thread · GC enabled.</sub>\n';
-const table = '<table>\n<thead>\n<tr><th rowspan="2">Algorithm</th><th rowspan="2">Measured operation</th><th rowspan="2">Speedup</th><th colspan="3">Cordis.jl</th><th>Cordis</th></tr>\n<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>\n</thead>\n<tbody>\n';
-const cell = value => '<td align="right">' + value + '</td>';
-const body = rows.map(row => '<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=' + [59,60,61,62,62,64,66,67,68,69][row.algorithm - 1] + '">' + row.algorithm + '</a></td><td>' + row.operation + '</td>' + [row.speedupLabel, display(row.native.timing.median_ns / 1e6), formatInteger(row.native.timing.allocation_bytes), formatInteger(row.native.timing.allocations), display(row.upstream.timing.median_ns / 1e6)].map(cell).join('') + '</tr>').join('\n');
-const correspondence = readFileSync(new URL('../README.md', import.meta.url), 'utf8').split('\n## Mathematical correspondence\n')[1];
+
+const prefix = `# Benchmarks
+
+The primary measurement is the median time to run **all ten algorithms once, in order**. Each sample measures the full loop; the total is not a sum of per-algorithm medians.
+
+| Whole suite | Cordis.jl | Native Cordis (TypeScript) | Julia speedup |
+|---|---:|---:|---:|
+| Median | ${ms(julia.suite)} ms | ${ms(cordis.suite)} ms | ${suite.speedupLabel} |
+| Allocations (bytes) | ${integer(julia.suite.allocations)} (${integer(julia.suite.allocation_bytes)}) | — | — |
+
+<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/${julia.revision}">${julia.revision.slice(0, 12)}</a> · <a href="https://github.com/cordiverse/cordis/tree/${cordis.reference_commit}">upstream Cordis ${cordis.cordis_version}</a> · ${rows.length}/${rows.length} matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
+Julia ${julia.version} / Node ${cordis.version} · ${julia.cpu} · one Julia execution thread and one Node event loop, GC enabled · ${inventory.suite_samples} measured passes after ${inventory.suite_warmups} warm-up passes.</sub>
+
+### In-loop timings
+
+| Algorithm | Measured operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
+|---|---|---:|---:|---:|
+`;
+const pages = [59, 60, 61, 62, 62, 64, 66, 67, 68, 69];
+const table = rows.map(row => `| [${row.id}](https://arxiv.org/pdf/2608.25512v1#page=${pages[row.algorithm - 1]}) | ${row.operation} | ${ms(row.native.timing)} | ${ms(row.upstream.timing)} | ${row.speedupLabel} |`).join('\n');
+const methodology = `
+
+Julia uses one [BenchmarkTools](https://juliaci.github.io/BenchmarkTools.jl/stable/manual/) evaluation per pass; Node uses [performance.timerify](https://nodejs.org/api/perf_hooks.html#performancetimerifyfn-options) on the full asynchronous loop. Per-algorithm rows are time splits from those passes, not independently warmed trials. Both validate all ten observations after each pass, outside the timed region. A08 calls native Cordis HMR classification using a loaded-graph fixture. A09 and A10 include temporary-file setup, import, reload and cleanup; between passes, the Node harness removes only the retired fixtures’ load and resolution cache entries and restores the HMR patches installed by those fixtures. This keeps prior temporary modules from inflating later samples. These are matched observable workflows, not claims of identical internal work. A dash indicates unavailable allocation data or an inconclusive within-run comparison (simultaneous 95% intervals). Repeat runs in alternating order to distinguish code changes from machine variability.
+
+See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands. To compare two Julia revisions on one machine, run the same suite on each revision and pass the resulting reports to \`node benchmark/compare.mjs BASELINE.json CANDIDATE.json\`.
+
+`;
+
+const readme = new URL('../README.md', import.meta.url);
+const marker = '## Mathematical correspondence\n';
+const correspondence = readFileSync(readme, 'utf8').split(marker)[1];
 assert.ok(correspondence);
-writeFileSync(new URL('../README.md', import.meta.url), header + table + body + '\n</tbody>\n</table>\n\n' + metadata + '\n' + "<sub>Each row measures a matched observable path, not a microbenchmark of isolated pseudocode. A08 calls native Cordis HMR classification with an explicit loaded-graph fixture. A09 includes stale detection and replacement; A10 includes a successful reload and failed-import recovery. A09–A10 include fresh temporary-file setup, loading and cleanup in both runtimes. Speedup uses unrounded medians; — indicates an inconclusive comparison or pending measurement.</sub>\n" + '\n## Mathematical correspondence\n' + correspondence);
-writeFileSync(new URL('results/latest.json', import.meta.url), JSON.stringify({ julia_version: julia.version, node_version: cordis.version, source_revision: julia.revision, reference_commit: cordis.reference_commit, cpu: julia.cpu, rows }, null, 2) + '\n');
+writeFileSync(readme, prefix + table + methodology + marker + correspondence);
+writeFileSync(new URL('results/latest.json', import.meta.url), JSON.stringify({
+  julia_version: julia.version, node_version: cordis.version, source_revision: julia.revision,
+  reference_commit: cordis.reference_commit, cpu: julia.cpu, suite, rows,
+}, null, 2) + '\n');

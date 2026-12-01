@@ -46,8 +46,10 @@ jobs:
           git checkout --detach 7e04ed8263a2d73c039468eead7e0254dc97da8c
           npm exec --yes --package=@yarnpkg/cli-dist@4.14.1 -- yarn install --immutable
           npm exec --yes --package=@yarnpkg/cli-dist@4.14.1 -- yarn yakumo esbuild
+      - name: Test Julia semantics
+        run: julia --project --startup-file=no --threads=1,0 test/runtests.jl
       - name: Measure Cordis.jl
-        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/run.jl
+        run: julia --project=benchmark --startup-file=no --threads=1,0 --gcthreads=1,0 benchmark/run.jl
       - name: Measure native Cordis
         run: node --expose-internals --unhandled-rejections=strict benchmark/run.mjs
       - name: Compare measurements

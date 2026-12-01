@@ -1,3 +1,13 @@
+using Cordis, BenchmarkTools, JSON3, Statistics
+
+# Standalone scaling diagnostic, not part of the timed whole suite.
+function measure(callback, expected, count)
+    @assert callback() == expected
+    benchmark = @benchmarkable $callback() evals=1 samples=count seconds=600 gctrial=false gcsample=false
+    trial = BenchmarkTools.run(benchmark)
+    @assert length(trial.times) == count
+    (median_ns=median(trial.times), allocation_bytes=trial.memory, allocations=trial.allocs, samples=count)
+end
 
 function baselinesupport(R::Runtime)
     F = Cordis.fibers(R)
@@ -53,10 +63,9 @@ function classificationfixture(n)
 end
 
 function graphcomparison(label, before, after, expected, samples)
-    baseline = measure(before, expected, samples).timing
-    candidate = measure(after, expected, samples).timing
-    summary(timing) = (; timing.median_ns, timing.allocation_bytes, timing.allocations, timing.samples)
-    println("GRAPH_COMPARISON ", JSON3.write((; label, baseline=summary(baseline), candidate=summary(candidate), speedup=baseline.median_ns / candidate.median_ns)))
+    baseline = measure(before, expected, samples)
+    candidate = measure(after, expected, samples)
+    println("GRAPH_COMPARISON ", JSON3.write((; label, baseline, candidate, speedup=baseline.median_ns / candidate.median_ns)))
 end
 
 tiny = Dict("changed" => ("dependent", "leaf"), "dependent" => ("changed",), "leaf" => ("external",), "external" => ())

@@ -1,0 +1,5 @@
+/benchmark/.reference/
+/benchmark/Manifest.toml
+/benchmark/results/julia.json
+/benchmark/results/node.json
+/.auto/local/

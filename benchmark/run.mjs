@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { cpus, tmpdir } from 'node:os';
+import { performance, PerformanceObserver } from 'node:perf_hooks';
+import { setImmediate } from 'node:timers/promises';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -131,8 +133,11 @@ async function classification() {
   return [accepted.size, declined.size, Number(accepted.has('changed')), Number(accepted.has('dependent')), Number(declined.has('leaf')), Number(declined.has('external'))];
 }
 
+// Node's loader resolves file URLs through symlinks; HMR roots must use
+// the same spelling, including on macOS where /var is a symlink.
+const temporaryRoot = await realpath(tmpdir());
 const withLoader = callback => withContext(async context => {
-  const directory = await mkdtemp(join(tmpdir(), 'cordis-algorithm-'));
+  const directory = await mkdtemp(join(temporaryRoot, 'cordis-algorithm-'));
   try {
     await context.use(Fs, { baseUrl: pathToFileURL(directory + '/').href });
     await context.use(NodeFs);
@@ -147,9 +152,53 @@ const addEntry = async (context, id, path) => {
   await context.loader.create({ id, name: pathToFileURL(path).href });
   await context.loader.await();
 };
+// Like native HMR, capture the pinned Node loader's resolve cache once. The
+// hook is gone before any warm-up or measurement; only fixture URLs are pruned.
+const requireInternal = createRequire(import.meta.url);
+const esmLoader = requireInternal('internal/modules/esm/loader').getOrInitializeCascadedLoader();
+const resolveCachePrototype = requireInternal('internal/modules/esm/module_map').ResolveCache.prototype;
+const originalGet = resolveCachePrototype.get;
+let fixtureResolveCache;
+resolveCachePrototype.get = function (...args) {
+  fixtureResolveCache ??= this;
+  return originalGet.apply(this, args);
+};
+try {
+  esmLoader.resolveSync(import.meta.url, { specifier: import.meta.url, attributes: {} });
+} finally {
+  resolveCachePrototype.get = originalGet;
+}
+assert.ok(fixtureResolveCache, 'expected the native Node resolve cache');
+
+const fixtureCaches = [];
 const startHmr = async context => {
   await context.use(Hmr, { watch: { enabled: false, files: [], debounce: 0 } });
-  return context.std.hmr;
+  const hmr = context.std.hmr;
+  fixtureCaches.push(hmr);
+  return hmr;
+};
+const resetFixtureCaches = () => {
+  // Hold the effective loaded graph constant across suite samples. Unlike
+  // Julia's loader, both Node's cache and HMR's invalidation state are global.
+  const isFixture = (url, prefix) => typeof url === 'string' && url.startsWith(prefix);
+  for (const { _modules, baseDir } of fixtureCaches) {
+    const prefix = pathToFileURL(baseDir + '/').href;
+    _modules.evict([..._modules.urls()].filter(url => isFixture(url, prefix)));
+    for (const [parent, requests] of Map.prototype.entries.call(fixtureResolveCache)) {
+      if (isFixture(parent, prefix)) {
+        Map.prototype.delete.call(fixtureResolveCache, parent);
+      } else {
+        for (const [key, result] of Object.entries(requests)) {
+          if (isFixture(result?.url, prefix)) delete requests[key];
+        }
+      }
+    }
+  }
+  const patchKey = Symbol.for('cordis.hmr.patches');
+  const patches = globalThis[patchKey];
+  assert.ok(patches && !patches.active && patches.dispose(), 'expected disposed fixture-owned HMR');
+  delete globalThis[patchKey];
+  fixtureCaches.length = 0;
 };
 
 const staleselection = withLoader(async (context, directory) => {
@@ -191,24 +240,49 @@ const median = values => {
   const middle = Math.floor(ordered.length / 2);
   return (ordered[middle - 1] + ordered[middle]) / 2;
 };
-const rows = {};
 const callbacks = [tracking, coeffects, notification, instantiation, lifecycle, access, migration, classification, staleselection, transaction];
-for (const [index, callback] of callbacks.entries()) {
-  const feature = inventory.features[index];
-  const samples = feature.samples;
-  const observation = await callback();
-  assert.deepEqual(observation, feature.expected, feature.id);
-  for (let iteration = 0; iteration < (samples === 1000 ? 1000 : 4); iteration++) assert.deepEqual(await callback(), feature.expected, feature.id);
-  const raw_ns = [];
-  for (let iteration = 0; iteration < samples; iteration++) {
+const observations = Array(callbacks.length);
+const splits = new Float64Array(callbacks.length);
+async function runSuite() {
+  for (let i = 0; i < callbacks.length; i++) {
     const start = process.hrtime.bigint();
-    const actual = await callback();
-    raw_ns.push(Number(process.hrtime.bigint() - start));
-    assert.deepEqual(actual, feature.expected, feature.id);
+    observations[i] = await callbacks[i]();
+    splits[i] = Number(process.hrtime.bigint() - start);
   }
-  rows[feature.id] = { observation, timing: { median_ns: median(raw_ns), raw_ns, samples, target_samples: samples } };
-  console.log(feature.id, rows[feature.id].timing.median_ns);
 }
-const report = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), version: process.version, cordis_version: version, reference_commit: referenceCommit, cpu: cpus()[0].model, threads: 1, features: rows };
+function verify() {
+  for (const [i, feature] of inventory.features.entries()) {
+    assert.deepEqual(observations[i], feature.expected, feature.id);
+  }
+}
+
+for (let i = 0; i < inventory.suite_warmups; i++) {
+  await runSuite();
+  verify();
+  resetFixtureCaches();
+}
+const suiteTimes = [];
+const rows = callbacks.map(() => []);
+const collectTimes = entries => {
+  for (const entry of entries) suiteTimes.push(entry.duration * 1e6);
+};
+const observer = new PerformanceObserver(list => collectTimes(list.getEntries()));
+observer.observe({ entryTypes: ['function'] });
+const timedSuite = performance.timerify(runSuite);
+for (let i = 0; i < inventory.suite_samples; i++) {
+  await timedSuite();
+  verify();
+  resetFixtureCaches();
+  for (let j = 0; j < splits.length; j++) rows[j].push(splits[j]);
+}
+await setImmediate();
+collectTimes(observer.takeRecords());
+observer.disconnect();
+assert.equal(suiteTimes.length, inventory.suite_samples);
+const summarize = raw_ns => ({ median_ns: median(raw_ns), raw_ns, samples: raw_ns.length, target_samples: inventory.suite_samples });
+const suite = summarize(suiteTimes);
+console.log('Suite:', suite.median_ns, 'ns');
+const features = Object.fromEntries(inventory.features.map((f, i) => [f.id, { observation: observations[i], timing: summarize(rows[i]) }]));
+const report = { revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), version: process.version, cordis_version: version, reference_commit: referenceCommit, cpu: cpus()[0].model, threads: 1, suite, features };
 mkdirSync(new URL('results/', import.meta.url), { recursive: true });
 writeFileSync(new URL('results/node.json', import.meta.url), JSON.stringify(report));

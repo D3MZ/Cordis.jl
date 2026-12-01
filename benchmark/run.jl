@@ -165,28 +165,51 @@ function transaction()
     end
 end
 
-function measure(callback, expected, count)
-    observation = callback()
-    @assert observation == expected (observation, expected)
-    for _ in 1:(count == 1000 ? 1000 : 4)
-        @assert callback() == expected
+const callbacks = (tracking, coeffects, notification, instantiation, lifecycle, access, migration, classification, staleselection, transaction)
+
+function runalgorithm!(callback::F, observations, splits, i, sample) where F
+    start = time_ns()
+    observations[i] = callback()
+    splits[i, sample] = time_ns() - start
+    nothing
+end
+
+function runsuite!(observations, splits, sample)
+    foreach(eachindex(callbacks), callbacks) do i, callback
+        runalgorithm!(callback, observations, splits, i, sample)
     end
-    benchmark = @benchmarkable $callback() evals=1 samples=count seconds=600 gctrial=false gcsample=false
-    trial = BenchmarkTools.run(benchmark)
-    @assert length(trial.times) == count
-    @assert callback() == expected
-    (observation=observation, timing=(median_ns=median(trial.times), raw_ns=trial.times, samples=count, target_samples=count, allocation_bytes=trial.memory, allocations=trial.allocs))
 end
 
-callbacks = (tracking, coeffects, notification, instantiation, lifecycle, access, migration, classification, staleselection, transaction)
-rows = Dict{String,Any}()
-for (feature, callback) in zip(inventory.features, callbacks)
-    row = measure(callback, collect(feature.expected), Int(feature.samples))
-    rows[String(feature.id)] = row
-    println(feature.id, " ", row.timing.median_ns)
+function verify(observations)
+    for (i, feature) in pairs(inventory.features)
+        @assert observations[i] == feature.expected (feature.id, observations[i], feature.expected)
+    end
 end
-report = (revision=strip(read(`git rev-parse HEAD`, String)), version=string(VERSION), cpu=first(Sys.cpu_info()).model, threads=Threads.nthreads(), features=rows)
-mkpath(joinpath(@__DIR__, "results"))
-write(joinpath(@__DIR__, "results", "julia.json"), JSON3.write(report))
 
-include("graphcomparison.jl")
+summarize(times) = (median_ns=median(times), raw_ns=times, samples=length(times), target_samples=Int(inventory.suite_samples))
+
+function measure()
+    count = Int(inventory.suite_samples)
+    observations = Vector{Vector{Int}}(undef, length(callbacks))
+    splits = Matrix{Float64}(undef, length(callbacks), count)
+    for _ in 1:inventory.suite_warmups
+        runsuite!(observations, splits, 1)
+        verify(observations)
+    end
+    # One evaluation is one complete pass, including cold reload fixtures.
+    # Setup and verification are not part of the timed region.
+    cursor = Ref(0)
+    benchmark = @benchmarkable runsuite!($observations, $splits, sample) setup=(sample = $cursor[] + 1) teardown=(verify($observations); $cursor[] = sample) evals=1 samples=count seconds=600 gctrial=false gcsample=false
+    trial = BenchmarkTools.run(benchmark; warmup=false)
+    @assert length(trial.times) == cursor[] == count
+    suite = merge(summarize(trial.times), (allocation_bytes=trial.memory, allocations=trial.allocs))
+    rows = Dict(String(f.id) => (observation=observations[i], timing=summarize(splits[i, :])) for (i, f) in pairs(inventory.features))
+    println("Suite: ", suite.median_ns, " ns, ", suite.allocations, " allocations")
+    (; revision=strip(read(`git rev-parse HEAD`, String)), version=string(VERSION), cpu=first(Sys.cpu_info()).model, threads=Threads.nthreads(), suite, features=rows)
+end
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    report = measure()
+    mkpath(joinpath(@__DIR__, "results"))
+    write(joinpath(@__DIR__, "results", "julia.json"), JSON3.write(report))
+end
