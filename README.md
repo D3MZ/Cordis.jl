@@ -4,30 +4,30 @@ The primary measurement is the median time to run **all ten algorithms once, in 
 
 | Whole suite | Cordis.jl | Native Cordis (TypeScript) | Julia speedup |
 |---|---:|---:|---:|
-| Median | 5.115 ms | 9.613 ms | 1.879× |
-| Allocations (bytes) | 6,404 (347,936) | — | — |
+| Median | 4.112 ms | 11.41 ms | 2.774× |
+| Allocations (bytes) | 4,962 (294,176) | — | — |
 
-<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/04c5f6b814b270d8881a87b34de0761c4b8960a0">04c5f6b814b2</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
+<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/9b30504a6a14784c7b1bb62f5186bb5e2f084c5c">9b30504a6a14</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
 Julia 1.13.4 / Node v24.22.3 · Apple M1 Max · one Julia execution thread and one Node event loop, GC enabled · 256 measured passes after 128 warm-up passes.</sub>
 
 ### In-loop timings
 
 | Algorithm | Measured operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
 |---|---|---:|---:|---:|
-| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.007771 | 0.2551 | 32.83× |
-| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.006166 | 0.2689 | 43.61× |
-| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.01663 | 0.3604 | 21.68× |
-| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.008396 | 0.2686 | 31.99× |
-| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.02338 | 0.4235 | 18.12× |
-| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.01735 | 0.352 | 20.28× |
-| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.02488 | 0.4564 | 18.35× |
-| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.007604 | 0.00698 | — |
-| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 3.095 | 3.56 | 1.15× |
-| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 1.861 | 3.586 | 1.926× |
+| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.009375 | 0.2911 | 31.05× |
+| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.006688 | 0.2861 | 42.78× |
+| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.01769 | 0.381 | 21.54× |
+| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.009125 | 0.2812 | 30.82× |
+| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.02658 | 0.4409 | 16.59× |
+| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.01917 | 0.3629 | 18.93× |
+| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.02621 | 0.4787 | 18.27× |
+| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.009459 | 0.008833 | — |
+| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 2.393 | 4.249 | 1.776× |
+| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 1.553 | 4.346 | 2.798× |
 
 Julia uses one [BenchmarkTools](https://juliaci.github.io/BenchmarkTools.jl/stable/manual/) evaluation per pass; Node uses [performance.timerify](https://nodejs.org/api/perf_hooks.html#performancetimerifyfn-options) on the full asynchronous loop. Per-algorithm rows are time splits from those passes, not independently warmed trials. Both validate all ten observations after each pass, outside the timed region. A08 calls native Cordis HMR classification using a loaded-graph fixture. A09 and A10 include temporary-file setup, import, reload and cleanup; between passes, the Node harness removes only the retired fixtures’ load and resolution cache entries and restores the HMR patches installed by those fixtures. This keeps prior temporary modules from inflating later samples. These are matched observable workflows, not claims of identical internal work. A dash indicates unavailable allocation data or an inconclusive within-run comparison (simultaneous 95% intervals). Repeat runs in alternating order to distinguish code changes from machine variability.
 
-See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands. To compare two Julia revisions on one machine, run the same suite on each revision and pass the resulting reports to `node benchmark/compare.mjs BASELINE.json CANDIDATE.json`.
+See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands. To compare Julia revisions on one machine, run the same suite in fresh processes in A/B and B/A order, then compare each pair with `node benchmark/compare.mjs BASELINE.json CANDIDATE.json`. Both pairs must show more than a 10% reduction in the whole-loop median to accept a change; slower splits are reported separately.
 
 ## Mathematical correspondence
 
@@ -84,4 +84,8 @@ The Julia realization uses a serial rule scheduler and explicit import graphs. F
 
 ### Optimization notes
 
-On Julia 1.13.4, A09 and A10 took about 97% of the whole-loop baseline. Compact fiber state and reusable undo storage reduced allocations but did not improve the loop. Separating namespace setup from source evaluation improved one exploratory run from 4.92 ms to 4.28 ms, short of the 2× target; neither rewrite was merged. For future work, profile source lowering on newer Julia releases and consider an explicit precompiled component path for stable code. Keep namespace setup, source evaluation, and transactional commit independently testable ([Suh’s axiomatic design](https://doi.org/10.1007/s001639870001)); do not replace fresh source imports with cached benchmark fixtures.
+A09 and A10 accounted for about 97% of the baseline loop. Loader setup now declares module bindings directly and lowers its fixed compiler directive once. Fresh modules still evaluate source via Julia's `Base.include`; source evaluation and transactional commit/rollback are unchanged. This keeps namespace setup, source evaluation, and transaction handling separately testable ([Suh’s axiomatic design](https://doi.org/10.1007/s001639870001)).
+
+Against `2dfc595` on Julia 1.13.4, the change cut whole-loop median time by **11.5%, 21.5%, 23.7%, and 19.2%** across four paired comparisons in alternating process order. All observations matched. A09 and A10 improved in every pair. A01–A08 were slower in one pair and A03–A04 were slower in another; no split was consistently slower. Typical suite allocations fell from 6,324 to 4,962 (about 22%). The original goal of halving Julia's loop time was not reached.
+
+Compact fiber state and reusable undo storage reduced allocations but did not improve the full loop and were not merged. Source lowering remains the main target for future profiling. An opt-in precompiled component path could be measured separately; it is not a substitute for fresh source loading in this benchmark.
