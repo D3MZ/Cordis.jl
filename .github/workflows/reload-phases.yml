@@ -1,0 +1,36 @@
+name: Reload phases
+
+on:
+  pull_request:
+    paths:
+      - src/Cordis.jl
+      - benchmark/reloadphases.jl
+      - .github/workflows/reload-phases.yml
+  push:
+    branches: [main]
+    paths:
+      - src/Cordis.jl
+      - benchmark/reloadphases.jl
+      - .github/workflows/reload-phases.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reload-phases:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      JULIA_NUM_THREADS: '1,0'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9
+        with:
+          version: 1.13.4
+          arch: x64
+      - name: Prepare benchmark environment
+        run: julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'
+      - name: Measure isolated reload phases
+        run: julia --project=benchmark --startup-file=no --threads=1,0 benchmark/reloadphases.jl
