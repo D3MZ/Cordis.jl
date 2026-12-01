@@ -1,28 +1,33 @@
 # Benchmarks
 
-<table>
-<thead>
-<tr><th rowspan="2">Algorithm</th><th rowspan="2">Measured operation</th><th rowspan="2">Speedup</th><th colspan="3">Cordis.jl</th><th>Cordis</th></tr>
-<tr><th>Median (ms)</th><th>Bytes</th><th>Allocs</th><th>Median (ms)</th></tr>
-</thead>
-<tbody>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=59">1</a></td><td>Effect tracking — two yielded inverses, selective disposal</td><td align="right">99.71×</td><td align="right">0.004569</td><td align="right">4,560</td><td align="right">66</td><td align="right">0.4555</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=60">2</a></td><td>Coeffect operations — provision, lookup, revocation</td><td align="right">194.2×</td><td align="right">0.002845</td><td align="right">5,168</td><td align="right">63</td><td align="right">0.5524</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=61">3</a></td><td>Reactive notification — dependency activation and withdrawal across realms</td><td align="right">92.14×</td><td align="right">0.007795</td><td align="right">12,624</td><td align="right">158</td><td align="right">0.7182</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=62">4</a></td><td>Component instantiation — child creation and parent retirement</td><td align="right">131.9×</td><td align="right">0.004033</td><td align="right">7,088</td><td align="right">94</td><td align="right">0.5321</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=62">5</a></td><td>Component lifecycle — provider replacement and ordered consumer cleanup</td><td align="right">76.93×</td><td align="right">0.01152</td><td align="right">12,048</td><td align="right">182</td><td align="right">0.886</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=64">6</a></td><td>Context access — committed dependency inherited by child</td><td align="right">79.69×</td><td align="right">0.009047</td><td align="right">11,440</td><td align="right">155</td><td align="right">0.721</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=66">7</a></td><td>Isolation reassignment — migrate binding, old/new consumers</td><td align="right">39.08×</td><td align="right">0.02394</td><td align="right">22,080</td><td align="right">285</td><td align="right">0.9357</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=67">8</a></td><td>Module classification — accepted and declined graph nodes</td><td align="right">1.278×</td><td align="right">0.002414</td><td align="right">5,248</td><td align="right">74</td><td align="right">0.003085</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=68">9</a></td><td>Stale-entry detection — transitive change, unrelated entry retained (reload path)</td><td align="right">1.866×</td><td align="right">4.536</td><td align="right">163,344</td><td align="right">3,374</td><td align="right">8.466</td></tr>
-<tr><td><a href="https://arxiv.org/pdf/2608.25512v1#page=69">10</a></td><td>Transactional module reload — commit and failed-import rollback</td><td align="right">4.814×</td><td align="right">2.713</td><td align="right">97,376</td><td align="right">1,909</td><td align="right">13.06</td></tr>
-</tbody>
-</table>
+The primary measurement is the median time to run **all ten algorithms once, in order**. Each sample measures the full loop; the total is not a sum of per-algorithm medians.
 
-<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/4874a22552957f94bbbe2a2336f76bfd8f847ded">4874a2255295</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
-1.13.4 / Node v24.22.3 · AMD EPYC 7763 64-Core Processor · one execution thread · GC enabled.</sub>
+| Whole suite | Cordis.jl | Native Cordis (TypeScript) | Julia speedup |
+|---|---:|---:|---:|
+| Median | 5.115 ms | 9.613 ms | 1.879× |
+| Allocations (bytes) | 6,404 (347,936) | — | — |
 
-<sub>Each row measures a matched observable path, not a microbenchmark of isolated pseudocode. A08 calls native Cordis HMR classification with an explicit loaded-graph fixture. A09 includes stale detection and replacement; A10 includes a successful reload and failed-import recovery. A09–A10 include fresh temporary-file setup, loading and cleanup in both runtimes. Speedup uses unrounded medians; — indicates an inconclusive comparison or pending measurement.</sub>
+<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/04c5f6b814b270d8881a87b34de0761c4b8960a0">04c5f6b814b2</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
+Julia 1.13.4 / Node v24.22.3 · Apple M1 Max · one Julia execution thread and one Node event loop, GC enabled · 256 measured passes after 128 warm-up passes.</sub>
+
+### In-loop timings
+
+| Algorithm | Measured operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
+|---|---|---:|---:|---:|
+| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.007771 | 0.2551 | 32.83× |
+| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.006166 | 0.2689 | 43.61× |
+| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.01663 | 0.3604 | 21.68× |
+| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.008396 | 0.2686 | 31.99× |
+| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.02338 | 0.4235 | 18.12× |
+| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.01735 | 0.352 | 20.28× |
+| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.02488 | 0.4564 | 18.35× |
+| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.007604 | 0.00698 | — |
+| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 3.095 | 3.56 | 1.15× |
+| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 1.861 | 3.586 | 1.926× |
+
+Julia uses one [BenchmarkTools](https://juliaci.github.io/BenchmarkTools.jl/stable/manual/) evaluation per pass; Node uses [performance.timerify](https://nodejs.org/api/perf_hooks.html#performancetimerifyfn-options) on the full asynchronous loop. Per-algorithm rows are time splits from those passes, not independently warmed trials. Both validate all ten observations after each pass, outside the timed region. A08 calls native Cordis HMR classification using a loaded-graph fixture. A09 and A10 include temporary-file setup, import, reload and cleanup; between passes, the Node harness removes only the retired fixtures’ load and resolution cache entries and restores the HMR patches installed by those fixtures. This keeps prior temporary modules from inflating later samples. These are matched observable workflows, not claims of identical internal work. A dash indicates unavailable allocation data or an inconclusive within-run comparison (simultaneous 95% intervals). Repeat runs in alternating order to distinguish code changes from machine variability.
+
+See [the workflow](.github/workflows/benchmarks.yml) for the pinned upstream build and reproduction commands. To compare two Julia revisions on one machine, run the same suite on each revision and pass the resulting reports to `node benchmark/compare.mjs BASELINE.json CANDIDATE.json`.
 
 ## Mathematical correspondence
 
