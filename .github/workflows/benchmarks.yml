@@ -34,7 +34,7 @@ jobs:
           node-version: 24.22.3
       - uses: julia-actions/setup-julia@4c0cb0fce8556fdb04a90347310e5db8b1f98fb9
         with:
-          version: 1.13.4
+          version: '1.14.0-beta2'
           arch: x64
       - name: Prepare benchmark environment
         run: julia --project=benchmark --startup-file=no --threads=1,0 -e 'using Pkg; Pkg.instantiate()'

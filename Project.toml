@@ -3,4 +3,5 @@ uuid = "c64b6f1b-9a11-4bde-9a7a-41d53c21dc91"
 version = "0.1.0"
 
 [compat]
-julia = "1.13"
+# Pkg compatibility ranges cannot express a beta patch floor; src enforces it.
+julia = "1.14"

@@ -1,5 +1,8 @@
 module Cordis
 
+# Pkg compares compatibility ranges on major/minor/patch, not prereleases.
+VERSION >= v"1.14.0-beta2" || error("Cordis requires Julia 1.14.0-beta2 or later")
+
 import Base: insert!
 export η, twisted, track, recover, effect, executeeffects, ⋄, satisfies, classifychange, equivalent
 export Component, Runtime, Context, Inactive, Reloading, Active, Unloading, Failed

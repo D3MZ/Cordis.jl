@@ -36,6 +36,8 @@ const rows = inventory.features.map(feature => {
 
 const prefix = `# Benchmarks
 
+**Requires Julia 1.14.0-beta2 or later in the 1.x series.** CI and the benchmark below use the exact beta2 release (\`juliaup add 1.14.0-beta2\`). Older Julia releases, including earlier 1.14 prereleases, are unsupported.
+
 The primary measurement is the median time to run **all ten algorithms once, in order**. Each sample measures the full loop; the total is not a sum of per-algorithm medians.
 
 | Whole suite | Cordis.jl | Native Cordis (TypeScript) | Julia speedup |
