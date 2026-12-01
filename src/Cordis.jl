@@ -529,7 +529,10 @@ function reconcile(A, C)
     (; removed=Tuple(e for e in A if get(c, e.id, nothing) != e), added=Tuple(e for e in C if get(a, e.id, nothing) != e))
 end
 
-latencymodule!(m::Module) = Core.eval(m, :(Base.Experimental.@compiler_options compile=min))
+# This directive has no global references. Reuse its lowered form, but apply
+# it separately to each fresh module.
+const latency_policy = Meta.lower(@__MODULE__, :(Base.Experimental.@compiler_options compile=min))
+latencymodule!(m::Module) = Core.eval(m, latency_policy)
 
 mutable struct Loader{I,F}
     runtime::Runtime
@@ -547,11 +550,12 @@ loadmodule!(L::Loader, cache, url) = get(cache, url) do
     m = Module(gensym(:CordisSource))
     cache[url] = m
     L.configuremodule!(m)
-    Core.eval(m, :(const Cordis = $(@__MODULE__)))
+    # The bindings already have values; only the file needs source evaluation.
+    Core.declare_const(m, :Cordis, @__MODULE__)
     for u in imports(L.imports, url)
         dependency = loadmodule!(L, cache, u)
         name = Symbol(first(splitext(basename(u))))
-        Core.eval(m, :(const $name = $dependency))
+        Core.declare_const(m, name, dependency)
     end
     Base.include(m, url)
     m

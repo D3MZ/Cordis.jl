@@ -151,3 +151,42 @@ end
         (Set([:a, :b, :first, :second]), roots[1:2])
     @test detectstaleentries((roots[2], roots[1]), Set([:a]), Set([:boundary]), graph)[2] == (roots[1],)
 end
+
+@testset "Fresh source namespaces and failed-import rollback" begin
+    mktempdir() do directory
+        dep, source, nested = joinpath.(directory, ("dependency.jl", "entry.jl", "nested.jl"))
+        write(dep, "struct Token end\nvalue() = 9\n")
+        write(nested, "readvalue() = (dependency.value(), @__FILE__)\n")
+        write(source, """
+            Base.include(@__MODULE__, "nested.jl")
+            component(config) = Cordis.Component(; provisions=(:v,), effects=(Cordis.provide(:v, readvalue()),))
+            """)
+        function configure!(m)
+            Core.eval(m, :(const tag = :custom))
+        end
+        loader = Loader(Dict(source => [dep]); configuremodule! = configure!)
+        entry = Entry(:entry, source)
+        reconcile!(loader, (entry,))
+        root = Context(loader.runtime)
+        old_source, old_dep = loader.cache[source], loader.cache[dep]
+        @test Base.invokelatest(getfield, old_source, :tag) === :custom
+        @test Base.invokelatest(getfield, old_source, :Cordis) === Cordis
+        @test Base.invokelatest(isconst, old_source, :Cordis)
+        @test Base.invokelatest(getfield, old_source, :dependency) === old_dep
+        @test Base.invokelatest(isconst, old_source, :dependency)
+        @test lookup(root, :v) == (9, nested)
+
+        write(dep, "struct Token end\nvalue() = 10\n")
+        @test reload!(loader, (dep,)) == (entry,)
+        @test loader.cache[source] !== old_source
+        @test Base.invokelatest(getfield, loader.cache[dep], :Token) !== Base.invokelatest(getfield, old_dep, :Token)
+        @test lookup(root, :v) == (10, nested)
+
+        committed, instance = loader.cache, loader.instances[entry.id]
+        write(source, "error(\"bad load\")\n")
+        @test_throws LoadError reload!(loader, (source,))
+        @test loader.cache === committed
+        @test loader.instances[entry.id] === instance
+        @test lookup(root, :v) == (10, nested)
+    end
+end
