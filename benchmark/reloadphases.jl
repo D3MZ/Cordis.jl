@@ -135,7 +135,7 @@ function verifyrollback(policy, source)
         @assert lookup(Context(f.L.runtime), :value) == 1
         @assert lookup(Context(f.L.runtime), :other) == 9
         # Failed imports occur before retirement. Failed activation can recreate a fiber.
-        source == "error(\"failed import\")\n" && @assert f.L.instances[:entry] === previous
+        @assert source != "error(\"failed import\")\n" || f.L.instances[:entry] === previous
         reconcile!(f.L, ())
     end
 end
@@ -160,11 +160,12 @@ function staleexpansion(entries, closures, B)
 end
 
 function graphphases(entries, B, X, I, label; samples=64)
+    original = copy(B)
     expected = baselinestale(entries, B, X, I)
     closures = map(e -> reachablemodules(I, (e.url,), X), entries)
     @assert detectstaleentries(entries, B, X, I) == expected
     @assert staleexpansion(entries, closures, B) == expected
-    @assert B == Set(["changed"]) || label == "A09 fixture"
+    @assert B == original
     phase(_ -> baselinestale(entries, B, X, I), "$label selection.baseline"; samples)
     phase(_ -> detectstaleentries(entries, B, X, I), "$label selection.optimized"; samples)
     phase(_ -> staleexpansion(entries, closures, B), "$label selection.bookkeeping"; samples)
