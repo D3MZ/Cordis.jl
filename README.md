@@ -6,26 +6,26 @@ The primary measurement is the median time to run **all ten algorithms once, in 
 
 | Whole suite | Cordis.jl | Native Cordis (TypeScript) | Julia speedup |
 |---|---:|---:|---:|
-| Median | 2.061 ms | 9.564 ms | 4.641× |
-| Allocations (bytes) | 13,058 (785,440) | — | — |
+| Median | 2.458 ms | 18.33 ms | 7.457× |
+| Allocations (bytes) | 13,026 (780,304) | — | — |
 
-<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/e5b460214a5db52a91aa288cd67727ddc4f3635e">e5b460214a5d</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
-Julia 1.14.0-beta2 / Node v24.22.3 · Apple M1 Max · one Julia execution thread and one Node event loop, GC enabled · 256 measured passes after 128 warm-up passes.</sub>
+<sub>Source <a href="https://github.com/D3MZ/Cordis.jl/commit/1d0dc78c9fe7311bd77ba41a4c103ce9d6b1d346">1d0dc78c9fe7</a> · <a href="https://github.com/cordiverse/cordis/tree/7e04ed8263a2d73c039468eead7e0254dc97da8c">upstream Cordis 4.0.0-rc.14</a> · 10/10 matching observations · <a href="benchmark/results/latest.json">Raw results</a><br>
+Julia 1.14.0-beta2 / Node v24.22.3 · Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz · one Julia execution thread and one Node event loop, GC enabled · 256 measured passes after 128 warm-up passes.</sub>
 
 ### In-loop timings
 
 | Algorithm | Measured operation | Cordis.jl median (ms) | Native Cordis median (ms) | Julia speedup |
 |---|---|---:|---:|---:|
-| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.004583 | 0.2553 | 55.7× |
-| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.003084 | 0.2646 | 85.81× |
-| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.009271 | 0.3556 | 38.36× |
-| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.005125 | 0.268 | 52.3× |
-| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.01396 | 0.4206 | 30.13× |
-| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.01073 | 0.3493 | 32.56× |
-| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.01481 | 0.4511 | 30.45× |
-| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.003083 | 0.007125 | 2.311× |
-| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 1.12 | 3.521 | 3.145× |
-| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 0.866 | 3.571 | 4.124× |
+| [A01](https://arxiv.org/pdf/2608.25512v1#page=59) | Effect tracking — two yielded inverses, selective disposal | 0.01178 | 0.522 | 44.3× |
+| [A02](https://arxiv.org/pdf/2608.25512v1#page=60) | Coeffect operations — provision, lookup, revocation | 0.008598 | 0.5425 | 63.09× |
+| [A03](https://arxiv.org/pdf/2608.25512v1#page=61) | Reactive notification — dependency activation and withdrawal across realms | 0.02114 | 0.7104 | 33.61× |
+| [A04](https://arxiv.org/pdf/2608.25512v1#page=62) | Component instantiation — child creation and parent retirement | 0.01067 | 0.5244 | 49.14× |
+| [A05](https://arxiv.org/pdf/2608.25512v1#page=62) | Component lifecycle — provider replacement and ordered consumer cleanup | 0.02735 | 0.8395 | 30.69× |
+| [A06](https://arxiv.org/pdf/2608.25512v1#page=64) | Context access — committed dependency inherited by child | 0.02029 | 0.6927 | 34.14× |
+| [A07](https://arxiv.org/pdf/2608.25512v1#page=66) | Isolation reassignment — migrate binding, old/new consumers | 0.02969 | 0.9083 | 30.59× |
+| [A08](https://arxiv.org/pdf/2608.25512v1#page=67) | Module classification — accepted and declined graph nodes | 0.01003 | 0.01566 | 1.562× |
+| [A09](https://arxiv.org/pdf/2608.25512v1#page=68) | Stale-entry detection — transitive change, unrelated entry retained (reload path) | 1.305 | 6.477 | 4.965× |
+| [A10](https://arxiv.org/pdf/2608.25512v1#page=69) | Transactional module reload — commit and failed-import rollback | 0.9836 | 6.925 | 7.04× |
 
 Julia uses one [BenchmarkTools](https://juliaci.github.io/BenchmarkTools.jl/stable/manual/) evaluation per pass; Node uses [performance.timerify](https://nodejs.org/api/perf_hooks.html#performancetimerifyfn-options) on the full asynchronous loop. Per-algorithm rows are time splits from those passes, not independently warmed trials. Both validate all ten observations after each pass, outside the timed region. A08 calls native Cordis HMR classification using a loaded-graph fixture. A09 and A10 include temporary-file setup, import, reload and cleanup; between passes, the Node harness removes only the retired fixtures’ load and resolution cache entries and restores the HMR patches installed by those fixtures. This keeps prior temporary modules from inflating later samples. These are matched observable workflows, not claims of identical internal work. A dash indicates unavailable allocation data or an inconclusive within-run comparison (simultaneous 95% intervals). Repeat runs in alternating order to distinguish code changes from machine variability.
 
