@@ -471,12 +471,15 @@ imports(I::AbstractDict, u) = get(I, u, ())
 imports(I, u) = I(u)
 
 "Paper Algorithm 9, get_dependencies, transitive reachability excluding declined nodes: https://arxiv.org/pdf/2608.25512v1#page=68"
-reachablemodules(I, roots, X) = reachablemodules(I, roots, X, Any)
-reachablemodules(I::AbstractDict{T}, roots, X) where T = reachablemodules(I, roots, X, T)
+modulekeytype(I) = Any
+modulekeytype(I::AbstractDict{T}) where T = T
 
-function reachablemodules(I, roots, X, ::Type{T}) where T
-    reachable = Set{T}()
-    pending = collect(T, roots)
+reachablemodules(I, roots, X) = reachablemodules(I, roots, X, modulekeytype(I))
+reachablemodules(I, roots, X, ::Type{T}) where T = reachablemodules!(Set{T}(), T[], I, roots, X)
+
+function reachablemodules!(reachable, pending, I, roots, X)
+    empty!(reachable)
+    append!(pending, roots)
     traversal = Unfold(stack -> isempty(stack) ? nothing : (pop!(stack), stack), pending)
     for moduleurl in Iterators.filter(u -> u ∉ reachable && u ∉ X, traversal)
         push!(reachable, moduleurl)
@@ -503,10 +506,18 @@ end
 
 "Paper Algorithm 9, stale-entry detection: https://arxiv.org/pdf/2608.25512v1#page=68"
 function detectstaleentries(entries, B, X, I)
-    foldl(entries; init=(copy(B), ())) do (B, S), entry
-        R = reachablemodules(I, (entry.url,), X)
-        isdisjoint(R, B) ? (B, S) : (B ∪ R, (S..., entry))
+    T = typejoin(eltype(B), modulekeytype(I))
+    accepted = Set{T}(B)
+    reachable = Set{T}()
+    pending = T[]
+    stale = Vector{eltype(entries)}()
+    for entry in entries
+        reachablemodules!(reachable, pending, I, (entry.url,), X)
+        isdisjoint(reachable, accepted) && continue
+        union!(accepted, reachable)
+        push!(stale, entry)
     end
+    (accepted, Tuple(stale))
 end
 
 "Paper §5.2.1, Definition 81, declarative entry: https://arxiv.org/pdf/2608.25512v1#page=65"
@@ -518,23 +529,27 @@ function reconcile(A, C)
     (; removed=Tuple(e for e in A if get(c, e.id, nothing) != e), added=Tuple(e for e in C if get(a, e.id, nothing) != e))
 end
 
-mutable struct Loader{I}
+latencymodule!(m::Module) = Core.eval(m, :(Base.Experimental.@compiler_options compile=min))
+
+mutable struct Loader{I,F}
     runtime::Runtime
     imports::I
     cache::Dict{String,Module}
     entries::Dict{Symbol,NamedTuple}
     instances::Dict{Symbol,Symbol}
+    configuremodule!::F
 end
 
-Loader(I; runtime=Runtime(), cache=Dict{String,Module}()) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}())
+Loader(I; runtime=Runtime(), cache=Dict{String,Module}(), configuremodule! = latencymodule!) = Loader(runtime, I, cache, Dict{Symbol,NamedTuple}(), Dict{Symbol,Symbol}(), configuremodule!)
 
 "Paper §5.2.2, Algorithm 10, Julia realization of a versioned module cache: https://arxiv.org/pdf/2608.25512v1#page=69"
-loadmodule!(cache, I, url) = get(cache, url) do
+loadmodule!(L::Loader, cache, url) = get(cache, url) do
     m = Module(gensym(:CordisSource))
     cache[url] = m
+    L.configuremodule!(m)
     Core.eval(m, :(const Cordis = $(@__MODULE__)))
-    for u in imports(I, url)
-        dependency = loadmodule!(cache, I, u)
+    for u in imports(L.imports, url)
+        dependency = loadmodule!(L, cache, u)
         name = Symbol(first(splitext(basename(u))))
         Core.eval(m, :(const $name = $dependency))
     end
@@ -542,7 +557,7 @@ loadmodule!(cache, I, url) = get(cache, url) do
     m
 end
 
-entrycomponent(cache, I, entry) = Base.invokelatest((m, config) -> getfield(m, :component)(config), loadmodule!(cache, I, entry.url), entry.config)
+entrycomponent(L::Loader, cache, entry) = Base.invokelatest((m, config) -> getfield(m, :component)(config), loadmodule!(L, cache, entry.url), entry.config)
 
 function instantiateentry!(L, entry, c)
     scope = Scope(L.runtime.scope; ρ=entry.ρ, ι=entry.ι)
@@ -562,7 +577,7 @@ function reconcile!(L::Loader, C)
     (; removed, added) = reconcile(values(L.entries), C)
     enabled = filter(e -> !e.disabled, added)
     cache = copy(L.cache)
-    components = map(e -> entrycomponent(cache, L.imports, e), enabled)
+    components = map(e -> entrycomponent(L, cache, e), enabled)
     retireentries!(L, removed)
     foreach(e -> delete!(L.entries, e.id), removed)
     foreach(e -> (L.entries[e.id] = e), added)
@@ -580,7 +595,7 @@ function reload!(L::Loader, stashed; externals=Set{String}())
     backup = L.cache
     cache = copy(backup)
     foreach(u -> delete!(cache, u), B)
-    C = map(e -> entrycomponent(cache, L.imports, e), E)
+    C = map(e -> entrycomponent(L, cache, e), E)
     try
         retireentries!(L, E)
         foreach((e, c) -> instantiateentry!(L, e, c), E, C)
@@ -590,7 +605,7 @@ function reload!(L::Loader, stashed; externals=Set{String}())
         end
         L.cache = cache
     catch
-        C₀ = map(e -> entrycomponent(backup, L.imports, e), E)
+        C₀ = map(e -> entrycomponent(L, backup, e), E)
         retireentries!(L, E)
         foreach((e, c) -> instantiateentry!(L, e, c), E, C₀)
         settle!(L.runtime)
