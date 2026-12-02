@@ -527,9 +527,33 @@ end
 Entry(id, url, config=(;); ρ=Dict{Symbol,Symbol}(), ι=Dict{Symbol,Any}(), disabled=false) = (; id, url=String(url), config, ρ, ι, disabled)
 
 "Paper §5.2.1, keyed configuration reconciliation: https://arxiv.org/pdf/2608.25512v1#page=65"
-function reconcile(A, C)
-    a, c = Dict(e.id => e for e in A), Dict(e.id => e for e in C)
-    (; removed=Tuple(e for e in A if get(c, e.id, nothing) != e), added=Tuple(e for e in C if get(a, e.id, nothing) != e))
+function reconcile(A, C; key=e -> e.id, same=(==))
+    a, c = Dict(key(e) => e for e in A), Dict(key(e) => e for e in C)
+    changed(entries, e, id=key(e)) = !haskey(entries, id) || !same(entries[id], e)
+    (; removed=Tuple(e for e in A if changed(c, e)), added=Tuple(e for e in C if changed(a, e)))
+end
+
+"""
+    reconcile!(component, context::Context, current, desired; same=isequal)
+
+Reconcile in-memory components described by two symbol-keyed collections.
+Keys are fiber IDs; `component(key, value)` builds a `Component` only for
+new or changed entries. Return `(removed, added)` tuples of key-value pairs.
+
+`current` must describe the fibers managed by the caller. Desired fiber IDs
+and provisions must not conflict with unmanaged fibers. This uses the serial
+runtime's lifecycle rules and is not a rollback transaction.
+"""
+function reconcile!(component, γ::Context, current, desired; same=isequal)
+    changes = reconcile(pairs(current), pairs(desired); key=first, same=(a, b) -> same(last(a), last(b)))
+    (; removed, added) = changes
+    components = map(entry -> component(first(entry), last(entry)), added)
+    R = γ.runtime
+    foreach(entry -> retire!(R, first(entry)), removed)
+    isempty(removed) || settle!(R)
+    foreach((entry, c) -> insert!(γ, c; id=first(entry)), added, components)
+    isempty(added) || settle!(R)
+    changes
 end
 
 # This directive has no global references. Reuse its lowered form, but apply

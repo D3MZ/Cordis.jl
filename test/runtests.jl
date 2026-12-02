@@ -59,6 +59,39 @@ end
     end
 end
 
+@testset "In-memory component reconciliation" begin
+    R = Runtime()
+    γ = Context(R)
+    trace = Symbol[]
+    provider(id, value) = Component(; provisions=(id,), effects=(provide(id, value), stage(trace, id)))
+    empty = (;)
+    stable = [2]
+    original = (replace=[1], keep=stable, remove=[3])
+    desired = (keep=stable, replace=[1], add=[4])
+    reconcile!(provider, γ, empty, original)
+    keep, replace = R.fibers[:keep], R.fibers[:replace]
+    @test lookup(γ, :replace) === original.replace
+    @test reconcile!(provider, γ, original, (keep=stable, replace=original.replace, remove=original.remove)) == (removed=(), added=())
+    @test trace == [:replace, :keep, :remove]
+
+    badfactory(id, value) = id === :add ? error("build failed") : provider(id, value)
+    @test_throws ErrorException reconcile!(badfactory, γ, original, desired; same=(===))
+    @test R.fibers[:replace] === replace
+    @test lookup(γ, :remove) === original.remove
+
+    changes = reconcile!(provider, γ, original, desired; same=(===))
+    @test map(first, changes.removed) == (:replace, :remove)
+    @test map(first, changes.added) == (:replace, :add)
+    @test trace[4:end] == [:undo_replace, :undo_remove, :replace, :add]
+    @test R.fibers[:keep] === keep
+    @test R.fibers[:replace] !== replace
+    @test lookup(γ, :replace) === desired.replace
+    @test lookup(γ, :add) === desired.add
+    @test_throws KeyError lookup(γ, :remove)
+    reconcile!(provider, γ, desired, empty)
+    @test isempty(active(R))
+end
+
 worldage_probe() = :old
 
 @testset "Latest-world stages and Task continuations" begin
